@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "رقم الإصدار الجديد (مثال: 1.1)"
+        description: "رقم الإصدار الجديد (مثال: 1.2)"
         required: true
-        default: "1.1"
+        default: "1.2"
         type: string
       release_notes:
         description: "ملاحظات التحديث (اختياري)"
@@ -24,6 +24,14 @@ on:
         required: false
         default: true
         type: boolean
+      build_mode:
+        description: "نوع البناء (release للتوزيع العام بدون وضع التصحيح، debug للاختبار فقط)"
+        required: false
+        default: "release"
+        type: choice
+        options:
+          - release
+          - debug
 
 permissions:
   contents: write
@@ -43,43 +51,63 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Restore consistent debug keystore
-        run: |
-          if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
-            base64 -d debug.keystore.base64 > debug.keystore
-          elif [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-          fi
-
-      - name: Resolve version metadata
+      - name: Resolve version & build mode
         id: meta
         run: |
           if [ "${{ github.ref_type }}" = "tag" ]; then
             RAW_VER="${{ github.ref_name }}"
             VER="${RAW_VER#v}"
             PUBLISH="true"
+            MODE="release"
           elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             VER="${{ inputs.version_name }}"
             VER="${VER#v}"
             PUBLISH="${{ inputs.publish_release }}"
+            MODE="${{ inputs.build_mode || 'release' }}"
           else
             VER="1.0.${{ github.run_number }}"
             PUBLISH="false"
+            MODE="release"
           fi
           CODE=$(( ${{ github.run_number }} + 1 ))
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "code=$CODE" >> "$GITHUB_OUTPUT"
           echo "tag=v$VER" >> "$GITHUB_OUTPUT"
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
           echo "apk_name=khaznaty-v${VER}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare signing keystore
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ "${{ steps.meta.outputs.mode }}" = "release" ]; then
+            if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+              echo "::error::Missing release signing secrets. Add RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in GitHub Repo -> Settings -> Secrets and variables -> Actions."
+              exit 1
+            fi
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > my-upload-key.jks
+            if ! keytool -list -keystore my-upload-key.jks -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+              echo "::error::Failed to verify alias 'upload' inside my-upload-key.jks. Check STORE_PASSWORD and ensure keytool used -alias upload."
+              exit 1
+            fi
+          else
+            if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
+              base64 -d debug.keystore.base64 > debug.keystore
+            elif [ ! -f debug.keystore ]; then
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+          fi
 
       - name: Prepare .env for Secrets Gradle Plugin
         run: |
@@ -92,12 +120,42 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Build APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon \
-            -PappVersionName="${{ steps.meta.outputs.version }}" \
-            -PappVersionCode="${{ steps.meta.outputs.code }}"
-          cp app/build/outputs/apk/debug/app-debug.apk "${{ steps.meta.outputs.apk_name }}"
+          if [ "${{ steps.meta.outputs.mode }}" = "release" ]; then
+            ./gradlew :app:assembleRelease --no-daemon \
+              -PappVersionName="${{ steps.meta.outputs.version }}" \
+              -PappVersionCode="${{ steps.meta.outputs.code }}"
+            cp app/build/outputs/apk/release/app-release.apk "${{ steps.meta.outputs.apk_name }}"
+          else
+            ./gradlew :app:assembleDebug --no-daemon \
+              -PappVersionName="${{ steps.meta.outputs.version }}" \
+              -PappVersionCode="${{ steps.meta.outputs.code }}"
+            cp app/build/outputs/apk/debug/app-debug.apk "${{ steps.meta.outputs.apk_name }}"
+          fi
+
+      - name: Verify APK signature & print Firebase SHA-1
+        run: |
+          APK="${{ steps.meta.outputs.apk_name }}"
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          echo "### Build Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Mode:** ${{ steps.meta.outputs.mode }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **APK:** \`$APK\` ($(du -h "$APK" | cut -f1))" >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "$APK" | tee verify_output.txt
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            grep -E "Signer #1 certificate (DN|SHA-256|SHA-1)" verify_output.txt >> "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            rm -f verify_output.txt
+          fi
+
+      - name: Clean up temporary release keystore
+        if: always()
+        run: rm -f my-upload-key.jks debug.keystore
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

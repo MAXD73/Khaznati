@@ -2,36 +2,84 @@ name: Unzip Uploaded Project
 
 on:
   push:
-    branches: [ main, master ]
-    paths: [ "*.zip" ]
+    branches:
+      - main
+      - master
+    paths:
+      - "*.zip"
   workflow_dispatch:
+    inputs:
+      zip_filename:
+        description: "اسم ملف الـ ZIP (اتركه فارغاً لاكتشاف أي ملف ZIP تلقائياً)"
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   unzip:
+    name: Extract ZIP to Repository Root
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Extract uploaded ZIP
+
+      - name: Extract uploaded ZIP safely
+        id: extract
         run: |
-          ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1 | sed 's|^\./||')
-          [ -z "$ZIP_FILE" ] && exit 0
+          ZIP_FILE="${{ inputs.zip_filename }}"
+          if [ -z "$ZIP_FILE" ]; then
+            ZIP_FILE=$(find . -maxdepth 1 -type f -iname "*.zip" | head -n 1 | sed 's|^\./||')
+          fi
+
+          if [ -z "$ZIP_FILE" ] || [ ! -f "$ZIP_FILE" ]; then
+            echo "No ZIP file found in repository root."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Found ZIP: $ZIP_FILE"
+          rm -rf _unzip_tmp
           mkdir -p _unzip_tmp
           unzip -q -o "$ZIP_FILE" -d _unzip_tmp
+
+          # Handle both flat ZIPs and ZIPs wrapped in a single parent directory
           SRC_DIR="_unzip_tmp"
           TOP_COUNT=$(find _unzip_tmp -mindepth 1 -maxdepth 1 | wc -l)
           FIRST_DIR=$(find _unzip_tmp -mindepth 1 -maxdepth 1 -type d | head -n 1)
-          [ "$TOP_COUNT" -eq 1 ] && [ -n "$FIRST_DIR" ] && SRC_DIR="$FIRST_DIR"
-          rsync -a --exclude='.git/' --exclude='.github/workflows/' --exclude='.env' --exclude='local.properties' --exclude='debug.keystore' --exclude='*.zip' "$SRC_DIR/" ./
-          rm -rf _unzip_tmp "$ZIP_FILE"
-          if [ -n "$(git status --porcelain)" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -A
-            git commit -m "Extract uploaded project ZIP"
-            git push
+          if [ "$TOP_COUNT" -eq 1 ] && [ -n "$FIRST_DIR" ]; then
+            SRC_DIR="$FIRST_DIR"
           fi
+
+          # Sync extracted files to root while protecting .git and .github/workflows (GITHUB_TOKEN restriction)
+          rsync -a \
+            --exclude='.git/' \
+            --exclude='.github/workflows/' \
+            --exclude='.env' \
+            --exclude='local.properties' \
+            --exclude='debug.keystore' \
+            --exclude='*.zip' \
+            "$SRC_DIR/" ./
+
+          rm -rf _unzip_tmp
+          rm -f "$ZIP_FILE"
+
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit and push extracted files
+        if: steps.extract.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Extract uploaded project ZIP"
+          git push
