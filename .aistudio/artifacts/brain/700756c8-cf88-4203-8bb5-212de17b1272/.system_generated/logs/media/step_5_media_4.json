@@ -1,0 +1,6 @@
+{
+  "name": "خزنتي — إدارة المحفظة والسيولة",
+  "description": "تطبيق متكامل لإدارة الأموال والذهب والعملات الأجنبية والمحافظ الإلكترونية في مصر مع أسعار حية ونسخ احتياطي سحابي وحماية متقدمة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
