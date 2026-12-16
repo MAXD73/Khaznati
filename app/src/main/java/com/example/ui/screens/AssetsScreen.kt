@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,19 +21,27 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CurrencyExchange
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
+import androidx.compose.material.icons.rounded.Sell
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -50,18 +60,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.EgyptianWallets
 import com.example.domain.PortfolioMath
+import com.example.domain.QuickTxAccountChannel
 import com.example.model.CurrencyHolding
 import com.example.model.ForeignCurrencyCode
 import com.example.model.GoldHolding
 import com.example.model.GoldKarat
 import com.example.model.GoldPriceSource
 import com.example.model.MarketRates
+import com.example.model.WalletAccount
+import com.example.model.WalletProviderId
 import com.example.ui.GoldMarketUiState
 import com.example.ui.components.ConfirmModal
 import com.example.ui.components.KhaznatyCard
@@ -71,6 +87,7 @@ import com.example.ui.theme.LocalKhaznatyColors
 import com.example.ui.theme.monoNumStyle
 import java.time.LocalDate
 import java.util.Locale
+import kotlin.math.round
 
 private sealed interface AssetDeleteTarget {
     val name: String
@@ -78,10 +95,16 @@ private sealed interface AssetDeleteTarget {
     data class Fx(val id: String, override val name: String) : AssetDeleteTarget
 }
 
+private sealed interface AssetSellTarget {
+    data class Gold(val holding: GoldHolding, val defaultUnitPriceEgp: Double) : AssetSellTarget
+    data class Fx(val holding: CurrencyHolding, val defaultUnitPriceEgp: Double) : AssetSellTarget
+}
+
 @Composable
 fun AssetsScreen(
     goldHoldings: List<GoldHolding>,
     currencyHoldings: List<CurrencyHolding>,
+    wallets: List<WalletAccount>,
     rates: MarketRates,
     goldMarketState: GoldMarketUiState,
     onSelectGoldSource: (GoldPriceSource) -> Unit,
@@ -90,8 +113,10 @@ fun AssetsScreen(
     onUpdateLocalGoldPremium: (Double) -> Unit,
     onResetGoldPremiumToAuto: () -> Unit,
     onAddGold: (label: String, karat: GoldKarat, qty: Double, avgBuyPrice: Double, purchasedAt: String) -> Unit,
+    onSellGold: (holding: GoldHolding, soldQuantity: Double, totalProceedsEgp: Double, channel: QuickTxAccountChannel, walletId: String?) -> Unit,
     onDeleteGold: (String) -> Unit,
     onAddCurrency: (code: ForeignCurrencyCode, amount: Double, avgBuyRate: Double, note: String?) -> Unit,
+    onSellCurrency: (holding: CurrencyHolding, soldAmount: Double, totalProceedsEgp: Double, channel: QuickTxAccountChannel, walletId: String?) -> Unit,
     onDeleteCurrency: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -116,6 +141,7 @@ fun AssetsScreen(
         mutableStateOf(String.format(Locale.US, "%.2f", premiumInfo.appliedPremiumPercent))
     }
     var deleteTarget by remember { mutableStateOf<AssetDeleteTarget?>(null) }
+    var sellTarget by remember { mutableStateOf<AssetSellTarget?>(null) }
 
     val g24 = PortfolioMath.getEffectiveGoldPriceEgp(GoldKarat.KARAT_24, rates)
     val g21 = PortfolioMath.getEffectiveGoldPriceEgp(GoldKarat.KARAT_21, rates)
@@ -317,20 +343,34 @@ fun AssetsScreen(
                                     color = ext.mutedText,
                                 )
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = "${PortfolioMath.formatEgp(m.currentValueEgp)} ج.م",
-                                        style = monoNumStyle(MaterialTheme.typography.titleSmall),
-                                    )
-                                    LtrMonoText(
-                                        text = "${if (isGain) "+" else ""}${PortfolioMath.formatEgp(m.profitLossEgp)} (${String.format(Locale.US, "%.1f", m.profitLossPct)}%)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (isGain) ext.positive else ext.negative,
-                                    )
-                                }
-                                IconButton(onClick = { deleteTarget = AssetDeleteTarget.Gold(g.id, g.label) }) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "حذف ${g.label}", tint = ext.mutedText)
+                            Column(horizontalAlignment = Alignment.End) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "${PortfolioMath.formatEgp(m.currentValueEgp)} ج.م",
+                                            style = monoNumStyle(MaterialTheme.typography.titleSmall),
+                                        )
+                                        LtrMonoText(
+                                            text = "${if (isGain) "+" else ""}${PortfolioMath.formatEgp(m.profitLossEgp)} (${String.format(Locale.US, "%.1f", m.profitLossPct)}%)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isGain) ext.positive else ext.negative,
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { sellTarget = AssetSellTarget.Gold(g, m.currentUnitPriceEgp) },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("sell_gold_${g.id}"),
+                                    ) {
+                                        Icon(Icons.Rounded.Sell, contentDescription = "بيع ${g.label}", modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("بيع", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    IconButton(onClick = { deleteTarget = AssetDeleteTarget.Gold(g.id, g.label) }) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "حذف ${g.label}", tint = ext.mutedText)
+                                    }
                                 }
                             }
                         }
@@ -506,6 +546,18 @@ fun AssetsScreen(
                                         color = if (isGain) ext.positive else ext.negative,
                                     )
                                 }
+                                FilledTonalButton(
+                                    onClick = { sellTarget = AssetSellTarget.Fx(fx, m.currentRateEgp) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("sell_fx_${fx.id}"),
+                                ) {
+                                    Icon(Icons.Rounded.Sell, contentDescription = "بيع ${fx.currency}", modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("بيع", style = MaterialTheme.typography.labelMedium)
+                                }
                                 IconButton(
                                     onClick = {
                                         deleteTarget = AssetDeleteTarget.Fx(
@@ -525,6 +577,21 @@ fun AssetsScreen(
         }
     }
 
+    sellTarget?.let { target ->
+        SellAssetDialog(
+            target = target,
+            wallets = wallets,
+            onDismiss = { sellTarget = null },
+            onConfirmSell = { qty, proceedsEgp, channel, walletId ->
+                when (target) {
+                    is AssetSellTarget.Gold -> onSellGold(target.holding, qty, proceedsEgp, channel, walletId)
+                    is AssetSellTarget.Fx -> onSellCurrency(target.holding, qty, proceedsEgp, channel, walletId)
+                }
+                sellTarget = null
+            },
+        )
+    }
+
     ConfirmModal(
         open = deleteTarget != null,
         title = "تأكيد الحذف",
@@ -541,6 +608,357 @@ fun AssetsScreen(
         },
         onCancel = { deleteTarget = null },
     )
+}
+
+@Composable
+private fun SellAssetDialog(
+    target: AssetSellTarget,
+    wallets: List<WalletAccount>,
+    onDismiss: () -> Unit,
+    onConfirmSell: (soldQty: Double, totalProceedsEgp: Double, channel: QuickTxAccountChannel, walletId: String?) -> Unit,
+) {
+    val ext = LocalKhaznatyColors.current
+    val maxQty = when (target) {
+        is AssetSellTarget.Gold -> target.holding.quantity
+        is AssetSellTarget.Fx -> target.holding.amount
+    }
+    val avgBuyUnitPrice = when (target) {
+        is AssetSellTarget.Gold -> target.holding.avgBuyPriceEgp
+        is AssetSellTarget.Fx -> target.holding.avgBuyRateEgp
+    }
+    val unitLabel = when (target) {
+        is AssetSellTarget.Gold -> if (target.holding.karatEnum == GoldKarat.POUND) "جنيه" else "جم"
+        is AssetSellTarget.Fx -> target.holding.currency
+    }
+    val assetTitle = when (target) {
+        is AssetSellTarget.Gold -> "${target.holding.label} (${target.holding.karatEnum.labelAr})"
+        is AssetSellTarget.Fx -> target.holding.currencyEnum.labelAr
+    }
+    val defaultUnitPrice = when (target) {
+        is AssetSellTarget.Gold -> target.defaultUnitPriceEgp
+        is AssetSellTarget.Fx -> target.defaultUnitPriceEgp
+    }
+
+    var qtyInput by remember(target) {
+        mutableStateOf(String.format(Locale.US, "%.2f", maxQty).trimEnd('0').trimEnd('.'))
+    }
+    var proceedsInput by remember(target) {
+        mutableStateOf(String.format(Locale.US, "%.2f", round(maxQty * defaultUnitPrice * 100.0) / 100.0))
+    }
+    var proceedsManuallyEdited by remember(target) { mutableStateOf(false) }
+    var channel by remember { mutableStateOf(QuickTxAccountChannel.CASH) }
+    var selectedWalletId by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf("") }
+
+    val cashAccount = wallets.firstOrNull { it.providerEnum == WalletProviderId.CASH }
+    val bankAccounts = wallets.filter {
+        it.providerEnum == WalletProviderId.BANK || it.providerEnum == WalletProviderId.INSTAPAY
+    }
+    val eWalletAccounts = wallets.filter { EgyptianWallets.isMobileWalletProvider(it.providerEnum) }
+
+    val effectiveWalletId: String? = when (channel) {
+        QuickTxAccountChannel.CASH -> cashAccount?.id
+        QuickTxAccountChannel.BANK -> bankAccounts.firstOrNull { it.id == selectedWalletId }?.id ?: bankAccounts.firstOrNull()?.id
+        QuickTxAccountChannel.EWALLET -> eWalletAccounts.firstOrNull { it.id == selectedWalletId }?.id ?: eWalletAccounts.firstOrNull()?.id
+        QuickTxAccountChannel.NONE -> null
+    }
+
+    val parsedQty = qtyInput.toDoubleOrNull()
+    val parsedProceeds = proceedsInput.toDoubleOrNull()
+    val previewPnl = if (parsedQty != null && parsedProceeds != null && parsedQty > 0.0) {
+        parsedProceeds - (parsedQty * avgBuyUnitPrice)
+    } else null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "بيع: $assetTitle",
+                style = MaterialTheme.typography.titleMedium,
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "المتاح في المحفظة: ${PortfolioMath.formatNumber(maxQty, 2)} $unitLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.mutedText,
+                )
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = parsedQty != null && kotlin.math.abs(parsedQty - maxQty) < 0.001,
+                        onClick = {
+                            qtyInput = String.format(Locale.US, "%.2f", maxQty).trimEnd('0').trimEnd('.')
+                            if (!proceedsManuallyEdited) {
+                                proceedsInput = String.format(Locale.US, "%.2f", round(maxQty * defaultUnitPrice * 100.0) / 100.0)
+                            }
+                        },
+                        label = { Text("الكل (${PortfolioMath.formatNumber(maxQty, 2)})", style = MaterialTheme.typography.labelSmall) },
+                    )
+                    FilterChip(
+                        selected = parsedQty != null && kotlin.math.abs(parsedQty - maxQty / 2.0) < 0.001,
+                        onClick = {
+                            val half = round((maxQty / 2.0) * 100.0) / 100.0
+                            qtyInput = String.format(Locale.US, "%.2f", half).trimEnd('0').trimEnd('.')
+                            if (!proceedsManuallyEdited) {
+                                proceedsInput = String.format(Locale.US, "%.2f", round(half * defaultUnitPrice * 100.0) / 100.0)
+                            }
+                        },
+                        label = { Text("النصف", style = MaterialTheme.typography.labelSmall) },
+                    )
+                }
+
+                OutlinedTextField(
+                    value = qtyInput,
+                    onValueChange = { next ->
+                        qtyInput = next
+                        val q = next.toDoubleOrNull()
+                        if (!proceedsManuallyEdited && q != null && q > 0.0) {
+                            proceedsInput = String.format(Locale.US, "%.2f", round(q * defaultUnitPrice * 100.0) / 100.0)
+                        }
+                    },
+                    label = { Text("الكمية المباعة ($unitLabel)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sell_asset_qty_input"),
+                )
+
+                OutlinedTextField(
+                    value = proceedsInput,
+                    onValueChange = { next ->
+                        proceedsManuallyEdited = true
+                        proceedsInput = next
+                    },
+                    label = { Text("إجمالي المبلغ المستلم الفعلي (ج.م)") },
+                    supportingText = { Text("يمكنك كتابة السعر الذي بعت به فعلياً", style = MaterialTheme.typography.labelSmall) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sell_asset_proceeds_input"),
+                )
+
+                if (previewPnl != null) {
+                    val gain = previewPnl >= 0.0
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = (if (gain) ext.positive else ext.negative).copy(alpha = 0.12f),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = if (gain) "ربح محقق:" else "خسارة محققة:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (gain) ext.positive else ext.negative,
+                            )
+                            LtrMonoText(
+                                text = "${if (gain) "+" else ""}${PortfolioMath.formatEgp(previewPnl)} ج.م",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (gain) ext.positive else ext.negative,
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = "استلام الفلوس في:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = ext.mutedText,
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SellChannelChip(
+                        label = "كاش",
+                        icon = Icons.Rounded.Payments,
+                        selected = channel == QuickTxAccountChannel.CASH,
+                        modifier = Modifier.weight(1f).testTag("sell_channel_cash"),
+                        onClick = { channel = QuickTxAccountChannel.CASH; errorMsg = "" },
+                    )
+                    SellChannelChip(
+                        label = "محفظة",
+                        icon = Icons.Rounded.Smartphone,
+                        selected = channel == QuickTxAccountChannel.EWALLET,
+                        modifier = Modifier.weight(1f).testTag("sell_channel_ewallet"),
+                        onClick = {
+                            channel = QuickTxAccountChannel.EWALLET
+                            selectedWalletId = eWalletAccounts.firstOrNull()?.id ?: ""
+                            errorMsg = ""
+                        },
+                    )
+                    SellChannelChip(
+                        label = "بنك",
+                        icon = Icons.Rounded.AccountBalance,
+                        selected = channel == QuickTxAccountChannel.BANK,
+                        modifier = Modifier.weight(1f).testTag("sell_channel_bank"),
+                        onClick = {
+                            channel = QuickTxAccountChannel.BANK
+                            selectedWalletId = bankAccounts.firstOrNull()?.id ?: ""
+                            errorMsg = ""
+                        },
+                    )
+                    SellChannelChip(
+                        label = "بدون",
+                        icon = Icons.Rounded.Description,
+                        selected = channel == QuickTxAccountChannel.NONE,
+                        modifier = Modifier.weight(1f).testTag("sell_channel_none"),
+                        onClick = { channel = QuickTxAccountChannel.NONE; errorMsg = "" },
+                    )
+                }
+
+                when (channel) {
+                    QuickTxAccountChannel.CASH -> {
+                        Text(
+                            text = if (cashAccount != null) {
+                                "سيُضاف العائد إلى الكاش (الحالي: ${PortfolioMath.formatEgp(cashAccount.balanceEgp)} ج.م)"
+                            } else {
+                                "سيتم إنشاء رصيد كاش في اليد وإضافة المبلغ إليه."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.mutedText,
+                        )
+                    }
+                    QuickTxAccountChannel.EWALLET -> {
+                        if (eWalletAccounts.isNotEmpty()) {
+                            val currentEw = eWalletAccounts.firstOrNull { it.id == effectiveWalletId } ?: eWalletAccounts.first()
+                            KhaznatyDropdownField(
+                                label = "اختر المحفظة المستلمة",
+                                selectedText = "${currentEw.name} (${PortfolioMath.formatEgp(currentEw.balanceEgp)} ج.م)",
+                                options = eWalletAccounts.map { it.id to "${it.name} (${PortfolioMath.formatEgp(it.balanceEgp)} ج.م)" },
+                                onSelect = { selectedWalletId = it },
+                            )
+                        } else {
+                            Text(
+                                text = "لا توجد محافظ إلكترونية مضافة حالياً. اختر كاش أو بنك.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                    QuickTxAccountChannel.BANK -> {
+                        if (bankAccounts.isNotEmpty()) {
+                            val currentBank = bankAccounts.firstOrNull { it.id == effectiveWalletId } ?: bankAccounts.first()
+                            KhaznatyDropdownField(
+                                label = "اختر الحساب البنكي / إنستاباي",
+                                selectedText = "${currentBank.name} (${PortfolioMath.formatEgp(currentBank.balanceEgp)} ج.م)",
+                                options = bankAccounts.map { it.id to "${it.name} (${PortfolioMath.formatEgp(it.balanceEgp)} ج.م)" },
+                                onSelect = { selectedWalletId = it },
+                            )
+                        } else {
+                            Text(
+                                text = "سيتم إنشاء «حساب بنكي» تلقائياً وإضافة العائد إليه.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ext.mutedText,
+                            )
+                        }
+                    }
+                    QuickTxAccountChannel.NONE -> {
+                        Text(
+                            text = "سيتم خصم الأصل وتسجيل عملية البيع في السجل بدون تعديل الأرصدة.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ext.mutedText,
+                        )
+                    }
+                }
+
+                if (errorMsg.isNotEmpty()) {
+                    Text(errorMsg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val qty = qtyInput.toDoubleOrNull()
+                    val proceeds = proceedsInput.toDoubleOrNull()
+                    if (qty == null || qty <= 0.0) {
+                        errorMsg = "يرجى إدخال كمية بيع صحيحة"
+                        return@Button
+                    }
+                    if (qty > maxQty + 0.0001) {
+                        errorMsg = "الكمية المطلوبة أكبر من المتاح (${PortfolioMath.formatNumber(maxQty, 2)})"
+                        return@Button
+                    }
+                    if (proceeds == null || proceeds <= 0.0) {
+                        errorMsg = "يرجى إدخال إجمالي المبلغ المستلم بالجنيه"
+                        return@Button
+                    }
+                    if (channel == QuickTxAccountChannel.EWALLET && effectiveWalletId == null) {
+                        errorMsg = "يرجى إضافة محفظة إلكترونية أولاً أو اختيار كاش/بنك"
+                        return@Button
+                    }
+                    onConfirmSell(qty.coerceAtMost(maxQty), proceeds, channel, effectiveWalletId)
+                },
+                modifier = Modifier.testTag("confirm_sell_asset_button"),
+            ) {
+                Text("تأكيد البيع")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء")
+            }
+        },
+    )
+}
+
+@Composable
+private fun SellChannelChip(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val ext = LocalKhaznatyColors.current
+    Surface(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else ext.subtleSurface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else ext.cardBorder,
+        ),
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) MaterialTheme.colorScheme.primary else ext.mutedText,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+        }
+    }
 }
 
 @Composable

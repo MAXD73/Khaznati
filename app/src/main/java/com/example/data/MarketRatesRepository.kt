@@ -224,25 +224,94 @@ class MarketRatesRepository(
         val result = mutableMapOf<String, Pair<Double, Double>>()
         val regex = Regex("""[\d,]+(\.\d+)?""")
 
-        doc.select("table tr, .price-box, .gold-item, div").forEach { el ->
-            val text = el.text().replace("\\s+".toRegex(), " ").trim()
-            if (text.length < 120) {
-                val nums = regex.findAll(text)
+        fun extractFromElements(elements: Iterable<org.jsoup.nodes.Element>, minPrice: Double) {
+            for (el in elements) {
+                if (result.size >= 3) break
+                val rawText = elementReadableText(el)
+                if (rawText.length !in 5..240) continue
+
+                // Skip e-commerce product/jewelry cards or pound/ounce rows
+                if (rawText.contains("سبيكة") || rawText.contains("كوليه") ||
+                    rawText.contains("خاتم") || rawText.contains("انسيال") ||
+                    rawText.contains("جنيه ذهب") || rawText.contains("الفضة")
+                ) {
+                    continue
+                }
+
+                val dataUnit = el.attr("data-unit").trim()
+                val has24 = dataUnit == "24" || KARAT_24_REGEX.containsMatchIn(rawText)
+                val has21 = dataUnit == "21" || KARAT_21_REGEX.containsMatchIn(rawText)
+                val has18 = dataUnit == "18" || KARAT_18_REGEX.containsMatchIn(rawText)
+
+                // Guard against outer wrapper divs that hold multiple karats at once
+                val karatMatches = listOf(has24, has21, has18).count { it }
+                if (karatMatches != 1) continue
+
+                val nums = regex.findAll(rawText)
                     .mapNotNull { it.value.replace(",", "").toDoubleOrNull() }
-                    .filter { it > 100 }
+                    .filter { it >= minPrice && it < 25_000.0 }
                     .toList()
 
                 if (nums.size >= 2) {
                     val pair = if (sellFirst) Pair(nums[0], nums[1]) else Pair(nums[1], nums[0])
                     when {
-                        text.contains("24") && !result.containsKey("k24") -> result["k24"] = pair
-                        text.contains("21") && !result.containsKey("k21") -> result["k21"] = pair
-                        text.contains("18") && !result.containsKey("k18") -> result["k18"] = pair
+                        has24 && !result.containsKey("k24") -> result["k24"] = pair
+                        has21 && !result.containsKey("k21") -> result["k21"] = pair
+                        has18 && !result.containsKey("k18") -> result["k18"] = pair
                     }
                 }
             }
         }
+
+        // Pass 1: Dedicated site cards & table rows (iSagha tr / prices-card, GoldBullion .gbs-fp__kar, eDahab .card)
+        val primaryElements = doc.select(
+            "table tr, .gbs-fp__kar, [data-testid='prices-card'], section.card, div.card, .price-box, .gold-item",
+        )
+        extractFromElements(primaryElements, minPrice = 1_000.0)
+
+        // Pass 2: Generic container fallback if any karat is still missing
+        if (result.size < 3) {
+            extractFromElements(doc.select("section, div, li"), minPrice = 1_000.0)
+        }
+
+        // Pass 3: Synthetic/low-price fallback (> 100) only if nothing >= 1000 matched
+        if (result.isEmpty()) {
+            extractFromElements(primaryElements, minPrice = 100.0)
+        }
+
         return result
+    }
+
+    private fun elementReadableText(el: org.jsoup.nodes.Element): String {
+        val tokens = mutableListOf<String>()
+        org.jsoup.select.NodeTraversor.traverse(
+            object : org.jsoup.select.NodeVisitor {
+                override fun head(node: org.jsoup.nodes.Node, depth: Int) {
+                    if (node is org.jsoup.nodes.TextNode) {
+                        val t = node.text().trim()
+                        if (t.isNotEmpty()) tokens.add(t)
+                    }
+                }
+
+                override fun tail(node: org.jsoup.nodes.Node, depth: Int) = Unit
+            },
+            el,
+        )
+        return normalizeArabicDigits(tokens.joinToString(" ")).replace("\\s+".toRegex(), " ").trim()
+    }
+
+    private fun normalizeArabicDigits(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            sb.append(
+                when (ch) {
+                    in '٠'..'٩' -> ('0'.code + (ch.code - '٠'.code)).toChar()
+                    in '۰'..'۹' -> ('0'.code + (ch.code - '۰'.code)).toChar()
+                    else -> ch
+                },
+            )
+        }
+        return sb.toString()
     }
 
     private fun parseOunceFromDoc(
@@ -250,9 +319,9 @@ class MarketRatesRepository(
         sellFirst: Boolean = true,
     ): Pair<Double, Double>? {
         val regex = Regex("""[\d,]+(\.\d+)?""")
-        doc.select("table tr, .price-box, .gold-item, div").forEach { el ->
-            val text = el.text().replace("\\s+".toRegex(), " ").trim()
-            if (text.length < 120 &&
+        doc.select("table tr, .price-box, .gold-item, div, section").forEach { el ->
+            val text = elementReadableText(el)
+            if (text.length < 140 &&
                 (text.contains("أونصة") || text.contains("أوقية") || text.contains("الأونصة") || text.contains("ounce", ignoreCase = true))
             ) {
                 val nums = regex.findAll(text)
@@ -389,6 +458,10 @@ class MarketRatesRepository(
     companion object {
         const val OUNCE_GRAMS = 31.1035
         const val CACHE_TTL_MS = GoldCachePreferences.CACHE_TTL_MS
+
+        private val KARAT_24_REGEX = Regex("""(?<!\d)24(?!\d)""")
+        private val KARAT_21_REGEX = Regex("""(?<!\d)21(?!\d)""")
+        private val KARAT_18_REGEX = Regex("""(?<!\d)18(?!\d)""")
 
         private const val ISAGHA_URL = "https://market.isagha.com/prices"
         private const val GOLD_BULLION_URL = "https://goldbullioneg.com/"

@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.domain.PortfolioMath
 import com.example.domain.QuickTxAccountChannel
 import com.example.model.AlertAssetKey
 import com.example.model.AlertRuleCondition
@@ -29,6 +30,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.WriteBatch
 import com.google.firebase.firestore.snapshots
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
@@ -47,7 +49,7 @@ import kotlin.math.max
 class PortfolioRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth,
-) {
+) : PortfolioDataSource {
     private val moshi = Moshi.Builder().addLast(KotlinJsonAdapterFactory()).build()
     private val backupAdapter = moshi.adapter(PortfolioBackupJson::class.java).indent("  ")
 
@@ -61,7 +63,7 @@ class PortfolioRepository(
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
 
-    suspend fun ensureInitialSeedIfNeeded(): Result<Unit> {
+    override suspend fun ensureInitialSeedIfNeeded(): Result<Unit> {
         val uid = auth.currentUser?.uid
         if (uid.isNullOrBlank()) return Result.failure(IllegalStateException("Unauthenticated"))
         val docRef = userDoc(uid)
@@ -113,7 +115,7 @@ class PortfolioRepository(
         }
     }
 
-    fun observePortfolioState(): Flow<PortfolioState> {
+    override fun observePortfolioState(): Flow<PortfolioState> {
         val profileFlow = observeProfile()
         val walletsFlow = observeWallets()
         val goldFlow = observeGoldHoldings()
@@ -195,7 +197,7 @@ class PortfolioRepository(
         clazz = TriggeredAlert::class.java,
     )
 
-    fun observeCloudBackups(): Flow<List<CloudBackupSummary>> = flow {
+    override fun observeCloudBackups(): Flow<List<CloudBackupSummary>> = flow {
         val uid = requireUserId()
         val col = userDoc(uid).collection("backups")
         emitAll(
@@ -241,15 +243,15 @@ class PortfolioRepository(
         )
     }
 
-    suspend fun updateTheme(theme: String): Result<Unit> = updateProfileFields(
+    override suspend fun updateTheme(theme: String): Result<Unit> = updateProfileFields(
         mapOf("theme" to if (theme == "light") "light" else "dark"),
     )
 
-    suspend fun updateLocalGoldPremium(pct: Double): Result<Unit> = updateProfileFields(
+    override suspend fun updateLocalGoldPremium(pct: Double): Result<Unit> = updateProfileFields(
         mapOf("localGoldPremiumPct" to pct.coerceIn(-15.0, 30.0)),
     )
 
-    suspend fun updateAutoRefresh(seconds: Int): Result<Unit> {
+    override suspend fun updateAutoRefresh(seconds: Int): Result<Unit> {
         val valid = if (seconds in listOf(0, 60, 300)) seconds else 60
         return updateProfileFields(mapOf("autoRefreshSeconds" to valid))
     }
@@ -271,7 +273,7 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun setCashInHand(newBalanceEgp: Double, currentWallets: List<WalletAccount>): Result<Unit> {
+    override suspend fun setCashInHand(newBalanceEgp: Double, currentWallets: List<WalletAccount>): Result<Unit> {
         val clamped = max(0.0, newBalanceEgp)
         val existingCash = currentWallets.firstOrNull { it.providerEnum == WalletProviderId.CASH }
         return if (existingCash != null) {
@@ -287,7 +289,7 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun addWallet(
+    override suspend fun addWallet(
         name: String,
         provider: WalletProviderId,
         phoneNumber: String?,
@@ -321,7 +323,7 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun updateWalletBalance(walletId: String, newBalanceEgp: Double): Result<Unit> {
+    override suspend fun updateWalletBalance(walletId: String, newBalanceEgp: Double): Result<Unit> {
         var docPath = "users/unknown/wallets/$walletId"
         return try {
             val uid = requireUserId()
@@ -344,10 +346,10 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun deleteWallet(walletId: String): Result<Unit> =
+    override suspend fun deleteWallet(walletId: String): Result<Unit> =
         deleteSubdoc("wallets", walletId)
 
-    suspend fun addGoldHolding(
+    override suspend fun addGoldHolding(
         label: String,
         karat: GoldKarat,
         quantity: Double,
@@ -379,10 +381,10 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun deleteGoldHolding(holdingId: String): Result<Unit> =
+    override suspend fun deleteGoldHolding(holdingId: String): Result<Unit> =
         deleteSubdoc("goldHoldings", holdingId)
 
-    suspend fun addCurrencyHolding(
+    override suspend fun addCurrencyHolding(
         currency: ForeignCurrencyCode,
         amount: Double,
         avgBuyRateEgp: Double,
@@ -412,10 +414,228 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun deleteCurrencyHolding(holdingId: String): Result<Unit> =
+    override suspend fun deleteCurrencyHolding(holdingId: String): Result<Unit> =
         deleteSubdoc("currencyHoldings", holdingId)
 
-    suspend fun executeQuickTransaction(
+    override suspend fun sellGoldHolding(
+        holding: GoldHolding,
+        soldQuantity: Double,
+        totalProceedsEgp: Double,
+        accountChannel: QuickTxAccountChannel,
+        walletId: String?,
+        currentWallets: List<WalletAccount>,
+    ): Result<Unit> {
+        var path = "users/unknown/goldHoldings/${holding.id}"
+        return try {
+            val uid = requireUserId()
+            require(soldQuantity > 0.0 && soldQuantity <= holding.quantity + 0.0001 && totalProceedsEgp > 0.0)
+            val batch = db.batch()
+            val nowIso = Instant.now().toString()
+
+            val holdingRef = userDoc(uid).collection("goldHoldings").document(holding.id)
+            path = holdingRef.path
+            val remaining = holding.quantity - soldQuantity
+            if (remaining <= 0.0001) {
+                batch.delete(holdingRef)
+            } else {
+                batch.update(
+                    holdingRef,
+                    mapOf(
+                        "quantity" to remaining,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+
+            val targetWalletId = applyChannelCreditInBatch(
+                batch = batch,
+                uid = uid,
+                amountEgp = totalProceedsEgp,
+                isCredit = true,
+                accountChannel = accountChannel,
+                walletId = walletId,
+                currentWallets = currentWallets,
+                nowIso = nowIso,
+            )
+
+            val unitLabel = if (holding.karatEnum == GoldKarat.POUND) "جنيه" else "جم"
+            val costBasisSold = holding.avgBuyPriceEgp * soldQuantity
+            val txId = newValidId("tx")
+            val txRef = userDoc(uid).collection("transactions").document(txId)
+            val tx = TransactionRecord(
+                id = txId,
+                type = TransactionType.ASSET_SELL.wireName,
+                category = "بيع ذهب",
+                title = "بيع ${PortfolioMath.formatNumber(soldQuantity, 2)} $unitLabel — ${holding.label}".take(200),
+                amountEgp = totalProceedsEgp,
+                walletId = targetWalletId,
+                date = nowIso,
+                notes = "${holding.karatEnum.labelAr} · تكلفة الشراء ${PortfolioMath.formatEgp(costBasisSold)} ج.م".take(500),
+            )
+            batch.set(txRef, transactionCreateMap(tx))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path, auth)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun sellCurrencyHolding(
+        holding: CurrencyHolding,
+        soldAmount: Double,
+        totalProceedsEgp: Double,
+        accountChannel: QuickTxAccountChannel,
+        walletId: String?,
+        currentWallets: List<WalletAccount>,
+    ): Result<Unit> {
+        var path = "users/unknown/currencyHoldings/${holding.id}"
+        return try {
+            val uid = requireUserId()
+            require(soldAmount > 0.0 && soldAmount <= holding.amount + 0.0001 && totalProceedsEgp > 0.0)
+            val batch = db.batch()
+            val nowIso = Instant.now().toString()
+
+            val holdingRef = userDoc(uid).collection("currencyHoldings").document(holding.id)
+            path = holdingRef.path
+            val remaining = holding.amount - soldAmount
+            if (remaining <= 0.0001) {
+                batch.delete(holdingRef)
+            } else {
+                batch.update(
+                    holdingRef,
+                    mapOf(
+                        "amount" to remaining,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+
+            val targetWalletId = applyChannelCreditInBatch(
+                batch = batch,
+                uid = uid,
+                amountEgp = totalProceedsEgp,
+                isCredit = true,
+                accountChannel = accountChannel,
+                walletId = walletId,
+                currentWallets = currentWallets,
+                nowIso = nowIso,
+            )
+
+            val effectiveRate = totalProceedsEgp / soldAmount
+            val txId = newValidId("tx")
+            val txRef = userDoc(uid).collection("transactions").document(txId)
+            val tx = TransactionRecord(
+                id = txId,
+                type = TransactionType.ASSET_SELL.wireName,
+                category = "بيع عملات",
+                title = "بيع ${PortfolioMath.formatNumber(soldAmount, 2)} ${holding.currency}".take(200),
+                amountEgp = totalProceedsEgp,
+                walletId = targetWalletId,
+                date = nowIso,
+                notes = "سعر البيع ${PortfolioMath.formatNumber(effectiveRate, 2)} ج.م · الشراء ${PortfolioMath.formatNumber(holding.avgBuyRateEgp, 2)} ج.م".take(500),
+            )
+            batch.set(txRef, transactionCreateMap(tx))
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path, auth)
+            Result.failure(e)
+        }
+    }
+
+    private fun applyChannelCreditInBatch(
+        batch: WriteBatch,
+        uid: String,
+        amountEgp: Double,
+        isCredit: Boolean,
+        accountChannel: QuickTxAccountChannel,
+        walletId: String?,
+        currentWallets: List<WalletAccount>,
+        nowIso: String,
+    ): String? {
+        return when (accountChannel) {
+            QuickTxAccountChannel.NONE -> null
+            QuickTxAccountChannel.CASH -> {
+                val cashWallet = currentWallets.firstOrNull { it.providerEnum == WalletProviderId.CASH }
+                if (cashWallet != null) {
+                    val nextBal = if (isCredit) cashWallet.balanceEgp + amountEgp else max(0.0, cashWallet.balanceEgp - amountEgp)
+                    batch.update(
+                        userDoc(uid).collection("wallets").document(cashWallet.id),
+                        mapOf(
+                            "balanceEgp" to nextBal,
+                            "updatedAtIso" to nowIso,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        ),
+                    )
+                    cashWallet.id
+                } else {
+                    val newId = newValidId("wcash")
+                    val created = WalletAccount(
+                        id = newId,
+                        name = "سيولة نقدية (كاش)",
+                        provider = WalletProviderId.CASH.wireName,
+                        balanceEgp = if (isCredit) amountEgp else 0.0,
+                        updatedAtIso = nowIso,
+                    )
+                    batch.set(userDoc(uid).collection("wallets").document(newId), walletCreateMap(created))
+                    newId
+                }
+            }
+            QuickTxAccountChannel.BANK -> {
+                val bankWallet = currentWallets.firstOrNull { it.id == walletId }
+                    ?: currentWallets.firstOrNull {
+                        it.providerEnum == WalletProviderId.BANK || it.providerEnum == WalletProviderId.INSTAPAY
+                    }
+                if (bankWallet != null) {
+                    val nextBal = if (isCredit) bankWallet.balanceEgp + amountEgp else max(0.0, bankWallet.balanceEgp - amountEgp)
+                    batch.update(
+                        userDoc(uid).collection("wallets").document(bankWallet.id),
+                        mapOf(
+                            "balanceEgp" to nextBal,
+                            "updatedAtIso" to nowIso,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        ),
+                    )
+                    bankWallet.id
+                } else {
+                    val newId = newValidId("wbank")
+                    val created = WalletAccount(
+                        id = newId,
+                        name = "حساب بنكي",
+                        provider = WalletProviderId.BANK.wireName,
+                        balanceEgp = if (isCredit) amountEgp else 0.0,
+                        updatedAtIso = nowIso,
+                    )
+                    batch.set(userDoc(uid).collection("wallets").document(newId), walletCreateMap(created))
+                    newId
+                }
+            }
+            QuickTxAccountChannel.EWALLET -> {
+                val ewallet = currentWallets.firstOrNull { it.id == walletId }
+                if (ewallet != null) {
+                    val nextBal = if (isCredit) ewallet.balanceEgp + amountEgp else max(0.0, ewallet.balanceEgp - amountEgp)
+                    batch.update(
+                        userDoc(uid).collection("wallets").document(ewallet.id),
+                        mapOf(
+                            "balanceEgp" to nextBal,
+                            "updatedAtIso" to nowIso,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        ),
+                    )
+                    ewallet.id
+                } else {
+                    null
+                }
+            }
+        }
+    }
+
+    override suspend fun executeQuickTransaction(
         type: TransactionType,
         category: String,
         title: String,
@@ -544,7 +764,7 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun executeTransferOrWithdrawal(
+    override suspend fun executeTransferOrWithdrawal(
         mode: String, // "transfer" | "withdrawal" | "deposit"
         sourceWalletId: String,
         amountEgp: Double,
@@ -678,6 +898,8 @@ class PortfolioRepository(
                 } else {
                     "سحب نقدي — ${src.name}"
                 }
+                val cashDepositedOnWithdrawal =
+                    mode == "withdrawal" && src.providerEnum != WalletProviderId.CASH && addToCashInHand
                 val tx = TransactionRecord(
                     id = txId,
                     type = if (isTransfer) TransactionType.TRANSFER.wireName else TransactionType.WITHDRAWAL.wireName,
@@ -687,7 +909,11 @@ class PortfolioRepository(
                     feeEgp = feeEgp.takeIf { it > 0.0 },
                     walletId = src.id,
                     recipientPhone = recipientPhone?.take(20)?.takeIf { it.isNotEmpty() },
-                    recipientProvider = recipientProvider?.wireName,
+                    recipientProvider = when {
+                        recipientProvider != null -> recipientProvider.wireName
+                        cashDepositedOnWithdrawal -> WalletProviderId.CASH.wireName
+                        else -> null
+                    },
                     date = nowIso,
                     notes = note?.trim()?.take(500)?.takeIf { it.isNotEmpty() },
                 )
@@ -704,10 +930,46 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun deleteTransaction(txId: String): Result<Unit> =
-        deleteSubdoc("transactions", txId)
+    override suspend fun deleteTransaction(
+        tx: TransactionRecord,
+        currentWallets: List<WalletAccount>,
+    ): Result<Unit> {
+        var docPath = "users/unknown/transactions/${tx.id}"
+        return try {
+            val uid = requireUserId()
+            require(tx.id.isNotBlank())
+            val batch = db.batch()
+            val nowIso = Instant.now().toString()
+            val txRef = userDoc(uid).collection("transactions").document(tx.id)
+            docPath = txRef.path
 
-    suspend fun addAlertRule(
+            val walletUpdates = computeWalletReversalsForDeletedTx(tx, currentWallets)
+            walletUpdates.forEach { rev ->
+                val wRef = userDoc(uid).collection("wallets").document(rev.walletId)
+                batch.update(
+                    wRef,
+                    mapOf(
+                        "balanceEgp" to rev.newBalanceEgp,
+                        "dailyUsedEgp" to rev.newDailyUsedEgp,
+                        "monthlyUsedEgp" to rev.newMonthlyUsedEgp,
+                        "updatedAtIso" to nowIso,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    ),
+                )
+            }
+
+            batch.delete(txRef)
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath, auth)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun addAlertRule(
         asset: AlertAssetKey,
         condition: AlertRuleCondition,
         threshold: Double,
@@ -739,7 +1001,7 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun toggleAlertRule(rule: PriceAlertRule): Result<Unit> {
+    override suspend fun toggleAlertRule(rule: PriceAlertRule): Result<Unit> {
         var docPath = "users/unknown/alertRules/${rule.id}"
         return try {
             val uid = requireUserId()
@@ -760,10 +1022,10 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun deleteAlertRule(ruleId: String): Result<Unit> =
+    override suspend fun deleteAlertRule(ruleId: String): Result<Unit> =
         deleteSubdoc("alertRules", ruleId)
 
-    suspend fun applyEvaluatedAlerts(
+    override suspend fun applyEvaluatedAlerts(
         newAlerts: List<TriggeredAlert>,
         updatedRules: List<PriceAlertRule>,
         previousRules: List<PriceAlertRule>,
@@ -803,7 +1065,7 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun markAllAlertsRead(alerts: List<TriggeredAlert>): Result<Unit> {
+    override suspend fun markAllAlertsRead(alerts: List<TriggeredAlert>): Result<Unit> {
         val unread = alerts.filter { !it.read }
         if (unread.isEmpty()) return Result.success(Unit)
         var path = "users/unknown/triggeredAlerts"
@@ -831,7 +1093,7 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun clearTriggeredAlerts(alerts: List<TriggeredAlert>): Result<Unit> {
+    override suspend fun clearTriggeredAlerts(alerts: List<TriggeredAlert>): Result<Unit> {
         if (alerts.isEmpty()) return Result.success(Unit)
         var path = "users/unknown/triggeredAlerts"
         return try {
@@ -852,7 +1114,7 @@ class PortfolioRepository(
         }
     }
 
-    fun serializeStateToJson(state: PortfolioState): String {
+    override fun serializeStateToJson(state: PortfolioState): String {
         val nowIso = Instant.now().toString()
         val dto = PortfolioBackupJson(
             version = 1,
@@ -922,16 +1184,16 @@ class PortfolioRepository(
         return backupAdapter.toJson(dto)
     }
 
-    fun parseBackupJson(rawJson: String): PortfolioBackupJson {
+    override fun parseBackupJson(rawJson: String): PortfolioBackupJson {
         val parsed = backupAdapter.fromJson(rawJson)
             ?: throw IllegalArgumentException("ملف النسخة الاحتياطية غير صالح")
         return parsed
     }
 
-    suspend fun markBackedUp(isoTime: String = Instant.now().toString()): Result<Unit> =
+    override suspend fun markBackedUp(isoTime: String): Result<Unit> =
         updateProfileFields(mapOf("lastBackupAt" to isoTime.take(64)))
 
-    suspend fun createCloudBackup(state: PortfolioState): Result<String> {
+    override suspend fun createCloudBackup(state: PortfolioState): Result<String> {
         var docPath = "users/unknown/backups"
         return try {
             val uid = requireUserId()
@@ -1028,7 +1290,7 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun restoreFromCloudBackup(backupId: String): Result<Unit> {
+    override suspend fun restoreFromCloudBackup(backupId: String): Result<Unit> {
         var docPath = "users/unknown/backups/$backupId"
         return try {
             val uid = requireUserId()
@@ -1118,7 +1380,7 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun restoreFromBackupJson(backup: PortfolioBackupJson): Result<Unit> {
+    override suspend fun restoreFromBackupJson(backup: PortfolioBackupJson): Result<Unit> {
         var path = "users/unknown"
         return try {
             val uid = requireUserId()
@@ -1251,7 +1513,7 @@ class PortfolioRepository(
         }
     }
 
-    suspend fun deleteCloudBackup(backupId: String): Result<Unit> =
+    override suspend fun deleteCloudBackup(backupId: String): Result<Unit> =
         deleteSubdoc("backups", backupId)
 
     private suspend fun deleteSubdoc(subcollection: String, docId: String): Result<Unit> {
@@ -1363,4 +1625,83 @@ class PortfolioRepository(
     }
 
     private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    data class WalletBalanceReversal(
+        val walletId: String,
+        val newBalanceEgp: Double,
+        val newDailyUsedEgp: Double,
+        val newMonthlyUsedEgp: Double,
+    )
+
+    companion object {
+        fun computeWalletReversalsForDeletedTx(
+            tx: TransactionRecord,
+            currentWallets: List<WalletAccount>,
+        ): List<WalletBalanceReversal> {
+            val updates = mutableListOf<WalletBalanceReversal>()
+            val totalOutflow = tx.amountEgp + (tx.feeEgp ?: 0.0)
+            val sourceWallet = tx.walletId?.let { wid -> currentWallets.firstOrNull { it.id == wid } }
+
+            if (sourceWallet != null) {
+                when (tx.typeEnum) {
+                    TransactionType.INCOME, TransactionType.ASSET_SELL -> {
+                        updates.add(
+                            WalletBalanceReversal(
+                                walletId = sourceWallet.id,
+                                newBalanceEgp = max(0.0, sourceWallet.balanceEgp - tx.amountEgp),
+                                newDailyUsedEgp = sourceWallet.dailyUsedEgp,
+                                newMonthlyUsedEgp = sourceWallet.monthlyUsedEgp,
+                            ),
+                        )
+                    }
+                    TransactionType.EXPENSE, TransactionType.ASSET_BUY -> {
+                        updates.add(
+                            WalletBalanceReversal(
+                                walletId = sourceWallet.id,
+                                newBalanceEgp = sourceWallet.balanceEgp + totalOutflow,
+                                newDailyUsedEgp = sourceWallet.dailyUsedEgp,
+                                newMonthlyUsedEgp = sourceWallet.monthlyUsedEgp,
+                            ),
+                        )
+                    }
+                    TransactionType.TRANSFER -> {
+                        updates.add(
+                            WalletBalanceReversal(
+                                walletId = sourceWallet.id,
+                                newBalanceEgp = sourceWallet.balanceEgp + totalOutflow,
+                                newDailyUsedEgp = max(0.0, sourceWallet.dailyUsedEgp - tx.amountEgp),
+                                newMonthlyUsedEgp = max(0.0, sourceWallet.monthlyUsedEgp - tx.amountEgp),
+                            ),
+                        )
+                    }
+                    TransactionType.WITHDRAWAL -> {
+                        updates.add(
+                            WalletBalanceReversal(
+                                walletId = sourceWallet.id,
+                                newBalanceEgp = sourceWallet.balanceEgp + totalOutflow,
+                                newDailyUsedEgp = max(0.0, sourceWallet.dailyUsedEgp - tx.amountEgp),
+                                newMonthlyUsedEgp = max(0.0, sourceWallet.monthlyUsedEgp - tx.amountEgp),
+                            ),
+                        )
+                        if (tx.recipientProvider == WalletProviderId.CASH.wireName &&
+                            sourceWallet.providerEnum != WalletProviderId.CASH
+                        ) {
+                            val cashWallet = currentWallets.firstOrNull { it.providerEnum == WalletProviderId.CASH }
+                            if (cashWallet != null && cashWallet.id != sourceWallet.id) {
+                                updates.add(
+                                    WalletBalanceReversal(
+                                        walletId = cashWallet.id,
+                                        newBalanceEgp = max(0.0, cashWallet.balanceEgp - tx.amountEgp),
+                                        newDailyUsedEgp = cashWallet.dailyUsedEgp,
+                                        newMonthlyUsedEgp = cashWallet.monthlyUsedEgp,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            return updates
+        }
+    }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
@@ -63,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -71,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import com.example.R
 import com.example.domain.PortfolioMath
 import com.example.model.SecuritySettings
 import com.example.ui.theme.LocalKhaznatyColors
@@ -144,6 +148,7 @@ fun KhaznatyTopBar(
     onToggleTheme: () -> Unit,
     onLockNow: () -> Unit,
     onOpenQuickTx: () -> Unit,
+    onOpenTutorial: () -> Unit,
 ) {
     val ext = LocalKhaznatyColors.current
     TopAppBar(
@@ -168,6 +173,18 @@ fun KhaznatyTopBar(
             }
         },
         actions = {
+            IconButton(
+                onClick = onOpenTutorial,
+                modifier = Modifier
+                    .tutorialTarget(TutorialTargetId.TUTORIAL_HELP_BUTTON)
+                    .testTag("tutorial_topbar_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                    contentDescription = stringResource(R.string.tutorial_help_action),
+                )
+            }
+
             IconButton(
                 onClick = onRefreshRates,
                 enabled = !isRefreshing,
@@ -210,8 +227,10 @@ fun KhaznatyTopBar(
 
             FilledTonalButton(
                 onClick = onOpenQuickTx,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 modifier = Modifier
                     .padding(end = 6.dp)
+                    .tutorialTarget(TutorialTargetId.QUICK_TX_BUTTON)
                     .testTag("quick_tx_topbar_button"),
                 shape = RoundedCornerShape(12.dp),
             ) {
@@ -220,7 +239,7 @@ fun KhaznatyTopBar(
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
                 )
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(3.dp))
                 Text(
                     text = "معاملة",
                     style = MaterialTheme.typography.labelMedium,

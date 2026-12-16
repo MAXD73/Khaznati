@@ -1,3 +1,35 @@
 <resources>
     <string name="app_name">خزنتي</string>
+    <string name="developer_about_title">عن التطبيق وحقوق الملكية</string>
+    <string name="developer_name">Ahmed Ebrahim</string>
+    <string name="developer_role">تطوير وتصميم</string>
+    <string name="developer_copyright">© 2026 Ahmed Ebrahim · جميع الحقوق محفوظة</string>
+    <string name="developer_facebook_short">فيسبوك</string>
+    <string name="developer_facebook_label">صفحة فيسبوك</string>
+    <string name="developer_facebook_handle">facebook.com/ahmed.deactive</string>
+    <string name="developer_facebook_url">https://www.facebook.com/ahmed.deactive</string>
+    <string name="developer_whatsapp_short">واتساب</string>
+    <string name="developer_whatsapp_label">تواصل عبر واتساب</string>
+    <string name="developer_whatsapp_display">01150601817</string>
+    <string name="developer_whatsapp_url">https://wa.me/201150601817</string>
+    <string name="developer_app_version_format">الإصدار %1$s</string>
+    <string name="developer_open_link_error">لا يوجد تطبيق أو متصفح متاح لفتح الرابط</string>
+    <string name="tutorial_help_action">الجولة التعريفية</string>
+    <string name="tutorial_skip">تخطي</string>
+    <string name="tutorial_prev">السابق</string>
+    <string name="tutorial_next">التالي</string>
+    <string name="tutorial_finish">ابدأ الاستخدام</string>
+    <string name="tutorial_card_title">الدليل التفاعلي للمستخدم</string>
+    <string name="tutorial_card_subtitle">شاهد جولة سريعة تسلط الضوء على كل التابات والأقسام الأساسية في التطبيق في أي وقت.</string>
+    <string name="tutorial_replay_button">تشغيل الجولة التعريفية الآن</string>
+    <string name="update_card_title">تحديثات التطبيق</string>
+    <string name="update_current_version_format">الإصدار الحالي: %1$s</string>
+    <string name="update_check_button">البحث عن تحديثات</string>
+    <string name="update_checking">جاري التحقق من GitHub…</string>
+    <string name="update_available_title">يتوفر تحديث جديد</string>
+    <string name="update_download_apk_button">تنزيل التحديث (APK)</string>
+    <string name="update_open_downloads_button">فتح مجلد التنزيلات</string>
+    <string name="update_open_browser_button">التنزيل عبر المتصفح</string>
+    <string name="update_later_button">لاحقاً</string>
+    <string name="update_open_downloads_fallback">تم حفظ الملف في مجلد Downloads — افتح تطبيق الملفات للتثبيت</string>
 </resources>

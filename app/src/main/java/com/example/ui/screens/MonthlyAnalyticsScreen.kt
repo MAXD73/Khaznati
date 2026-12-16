@@ -52,7 +52,9 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.PortfolioMath
 import com.example.model.MarketRates
 import com.example.model.PortfolioState
+import com.example.model.TransactionRecord
 import com.example.model.TransactionType
+import com.example.ui.components.ConfirmModal
 import com.example.ui.components.KhaznatyCard
 import com.example.ui.components.KhaznatyDropdownField
 import com.example.ui.components.LtrMonoText
@@ -89,6 +91,7 @@ fun MonthlyAnalyticsScreen(
     }
     var typeFilter by remember { mutableStateOf("all") } // all | income | expense
     var searchQuery by remember { mutableStateOf("") }
+    var txToDelete by remember { mutableStateOf<TransactionRecord?>(null) }
 
     val monthly = remember(state.transactions, selectedMonth) {
         PortfolioMath.calculateMonthlySummary(state.transactions, selectedMonth)
@@ -420,7 +423,10 @@ fun MonthlyAnalyticsScreen(
                                     )
                                 }
                             }
-                            IconButton(onClick = { onDeleteTransaction(tx.id) }) {
+                            IconButton(
+                                onClick = { txToDelete = tx },
+                                modifier = Modifier.testTag("delete_tx_${tx.id}"),
+                            ) {
                                 Icon(Icons.Rounded.Delete, contentDescription = "حذف ${tx.title}", tint = ext.mutedText)
                             }
                         }
@@ -429,6 +435,26 @@ fun MonthlyAnalyticsScreen(
             }
         }
     }
+
+    ConfirmModal(
+        open = txToDelete != null,
+        title = "حذف المعاملة وعكس الرصيد",
+        description = txToDelete?.let { t ->
+            val reverseDesc = if (t.typeEnum == TransactionType.INCOME || t.typeEnum == TransactionType.ASSET_SELL) {
+                "سيتم خصم ${PortfolioMath.formatEgp(t.amountEgp)} ج.م من الحساب/الكاش المرتبط."
+            } else {
+                "سيتم رد ${PortfolioMath.formatEgp(t.amountEgp + (t.feeEgp ?: 0.0))} ج.م إلى الحساب المرتبط تلقائياً."
+            }
+            "هل تريد حذف \"${t.title}\"؟\n$reverseDesc"
+        } ?: "",
+        confirmLabel = "حذف وعكس الرصيد",
+        destructive = true,
+        onConfirm = {
+            txToDelete?.let { onDeleteTransaction(it.id) }
+            txToDelete = null
+        },
+        onCancel = { txToDelete = null },
+    )
 }
 
 @Composable

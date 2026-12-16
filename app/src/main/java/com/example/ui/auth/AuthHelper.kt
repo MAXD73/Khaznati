@@ -2,12 +2,14 @@ package com.example.ui.auth
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import kotlinx.coroutines.CancellationException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -59,11 +61,18 @@ object AuthHelper {
                 } else {
                     onUnauthenticated()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 onUnauthenticated()
             }
         }
     }
+
+    private fun Context?.findActivity(): Activity? =
+        generateSequence(this) { (it as? ContextWrapper)?.baseContext }
+            .filterIsInstance<Activity>()
+            .firstOrNull()
 
     fun onGoogleSignInClicked(
         context: Context,
@@ -79,7 +88,7 @@ object AuthHelper {
             onAuthError("إعدادات تسجيل الدخول غير مكتملة: لم يتم العثور على معرف العميل")
             return
         }
-        val activity = context as? Activity
+        val activity = context.findActivity()
         if (activity == null) {
             onAuthError("تعذر بدء تسجيل الدخول من هذا السياق")
             return
@@ -99,6 +108,8 @@ object AuthHelper {
                 } else {
                     onAuthError("نوع بيانات الاعتماد غير متوقع")
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: GetCredentialCancellationException) {
                 Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
                 onAuthCancelled()

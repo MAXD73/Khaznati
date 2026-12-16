@@ -19,6 +19,8 @@ class LocalSecurityPreferences(private val context: Context) {
         val BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
         val REQUIRE_AUTH_ON_TRANSFER = booleanPreferencesKey("require_auth_on_transfer")
         val THEME = stringPreferencesKey("theme_mode")
+        val GUEST_MODE = booleanPreferencesKey("guest_mode_enabled")
+        val TUTORIAL_COMPLETED = booleanPreferencesKey("tutorial_completed")
     }
 
     val securityFlow: Flow<SecuritySettings> = context.securityDataStore.data.map { prefs ->
@@ -35,6 +37,14 @@ class LocalSecurityPreferences(private val context: Context) {
         prefs[Keys.THEME] ?: "dark"
     }
 
+    val guestModeFlow: Flow<Boolean> = context.securityDataStore.data.map { prefs ->
+        prefs[Keys.GUEST_MODE] ?: false
+    }
+
+    val tutorialCompletedFlow: Flow<Boolean> = context.securityDataStore.data.map { prefs ->
+        prefs[Keys.TUTORIAL_COMPLETED] ?: false
+    }
+
     suspend fun saveSecurity(settings: SecuritySettings) {
         context.securityDataStore.edit { prefs ->
             prefs[Keys.PIN_ENABLED] = settings.pinEnabled
@@ -48,6 +58,18 @@ class LocalSecurityPreferences(private val context: Context) {
     suspend fun saveTheme(theme: String) {
         context.securityDataStore.edit { prefs ->
             prefs[Keys.THEME] = theme
+        }
+    }
+
+    suspend fun setGuestMode(enabled: Boolean) {
+        context.securityDataStore.edit { prefs ->
+            prefs[Keys.GUEST_MODE] = enabled
+        }
+    }
+
+    suspend fun setTutorialCompleted(completed: Boolean) {
+        context.securityDataStore.edit { prefs ->
+            prefs[Keys.TUTORIAL_COMPLETED] = completed
         }
     }
 }

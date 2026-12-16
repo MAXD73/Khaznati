@@ -404,3 +404,24 @@ data class PortfolioBackupJson(
     val theme: String = "dark",
     val lastBackupAt: String? = null,
 )
+
+@JsonClass(generateAdapter = true)
+data class GuestTriggeredAlertDto(
+    val id: String,
+    val ruleId: String,
+    val asset: String,
+    val title: String,
+    val message: String,
+    val previousPriceEgp: Double,
+    val currentPriceEgp: Double,
+    val changePct: Double,
+    val triggeredAt: String,
+    val read: Boolean = false,
+)
+
+@JsonClass(generateAdapter = true)
+data class GuestLocalStateDto(
+    val portfolio: PortfolioBackupJson,
+    val triggeredAlerts: List<GuestTriggeredAlertDto> = emptyList(),
+)
+

@@ -32,10 +32,12 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,11 +57,17 @@ import com.example.ui.PortfolioUiState
 import com.example.ui.PortfolioViewModel
 import com.example.ui.auth.AuthHelper
 import com.example.ui.auth.AuthScreen
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.KhaznatyTab
 import com.example.ui.components.KhaznatyTopBar
+import com.example.ui.components.LocalTutorialController
 import com.example.ui.components.NavIconWithBadge
 import com.example.ui.components.OfflineBanner
 import com.example.ui.components.QuickTransactionSheet
+import com.example.ui.components.SpotlightTutorialOverlay
+import com.example.ui.components.TutorialController
+import com.example.ui.components.TutorialTargetId
+import com.example.ui.components.tutorialTarget
 import com.example.ui.screens.AlertsScreen
 import com.example.ui.screens.AssetsScreen
 import com.example.ui.screens.DashboardScreen
@@ -73,6 +81,7 @@ import com.example.util.NotificationHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,8 +97,11 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun KhaznatyAppRoot() {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val prefs = remember(context) { LocalSecurityPreferences(context.applicationContext) }
     val persistedTheme by prefs.themeFlow.collectAsStateWithLifecycle(initialValue = "dark")
+    val guestModeEnabled by prefs.guestModeFlow.collectAsStateWithLifecycle(initialValue = false)
+    val tutorialCompleted by prefs.tutorialCompletedFlow.collectAsStateWithLifecycle(initialValue = null)
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     DisposableEffect(Unit) {
@@ -102,20 +114,39 @@ private fun KhaznatyAppRoot() {
 
     KhaznatyTheme(darkTheme = persistedTheme != "light") {
         val user = currentUser
-        if (user == null) {
+        if (user == null && !guestModeEnabled) {
             AuthScreen(
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                onAuthSuccess = {
+                    currentUser = Firebase.auth.currentUser
+                    scope.launch { prefs.setGuestMode(false) }
+                },
+                onContinueAsGuest = {
+                    scope.launch { prefs.setGuestMode(true) }
+                },
             )
         } else {
-            val uid = user.uid
-            key(uid) {
+            val isGuest = user == null
+            val sessionKey = user?.uid ?: "guest_local"
+            key(sessionKey) {
                 val vm: PortfolioViewModel = viewModel(
-                    key = uid,
-                    factory = PortfolioViewModel.factory(context, uid),
+                    key = sessionKey,
+                    factory = PortfolioViewModel.factory(
+                        context = context,
+                        currentUserId = sessionKey,
+                        isGuestMode = isGuest,
+                    ),
                 )
                 AuthenticatedKhaznatyApp(
                     vm = vm,
-                    userEmail = user.email,
+                    userEmail = user?.email,
+                    isGuestMode = isGuest,
+                    tutorialCompleted = tutorialCompleted,
+                    onMarkTutorialCompleted = { scope.launch { prefs.setTutorialCompleted(true) } },
+                    onExitGuestMode = { scope.launch { prefs.setGuestMode(false) } },
+                    onGoogleSignInFromGuest = {
+                        currentUser = Firebase.auth.currentUser
+                        scope.launch { prefs.setGuestMode(false) }
+                    },
                 )
             }
         }
@@ -126,6 +157,11 @@ private fun KhaznatyAppRoot() {
 private fun AuthenticatedKhaznatyApp(
     vm: PortfolioViewModel,
     userEmail: String?,
+    isGuestMode: Boolean,
+    tutorialCompleted: Boolean?,
+    onMarkTutorialCompleted: () -> Unit,
+    onExitGuestMode: () -> Unit,
+    onGoogleSignInFromGuest: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -142,6 +178,7 @@ private fun AuthenticatedKhaznatyApp(
     val snackMessage by vm.snackMessage.collectAsStateWithLifecycle()
     val cloudBackups by vm.cloudBackups.collectAsStateWithLifecycle()
     val isBackupBusy by vm.isBackupBusy.collectAsStateWithLifecycle()
+    val updateState by vm.updateState.collectAsStateWithLifecycle()
 
     if (isLocked && securitySettings.pinEnabled) {
         LockScreen(
@@ -155,13 +192,45 @@ private fun AuthenticatedKhaznatyApp(
     var quickTxOpen by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val tutorialController = remember { TutorialController() }
+    val tutorialSteps = remember { TutorialController.DEFAULT_STEPS }
+    var tutorialVisible by remember { mutableStateOf(false) }
+    var tutorialStepIndex by remember { mutableIntStateOf(0) }
+    var hasAutoTriggeredTutorial by remember { mutableStateOf(false) }
+
+    val launchTutorial = remember(tutorialSteps) {
+        {
+            tutorialStepIndex = 0
+            currentTab = tutorialSteps.first().tab
+            tutorialVisible = true
+        }
+    }
+
+    LaunchedEffect(uiState, isLocked, tutorialCompleted) {
+        if (uiState is PortfolioUiState.Success && !isLocked && tutorialCompleted == false && !hasAutoTriggeredTutorial) {
+            hasAutoTriggeredTutorial = true
+            tutorialStepIndex = 0
+            currentTab = tutorialSteps.first().tab
+            tutorialVisible = true
+        }
+    }
+
+    LaunchedEffect(tutorialVisible, tutorialStepIndex) {
+        if (tutorialVisible) {
+            val targetTab = tutorialSteps.getOrNull(tutorialStepIndex)?.tab
+            if (targetTab != null && currentTab != targetTab) {
+                currentTab = targetTab
+            }
+        }
+    }
+
     LaunchedEffect(snackMessage) {
         val msg = snackMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         vm.clearSnackMessage()
     }
 
-    BackHandler(enabled = currentTab != KhaznatyTab.DASHBOARD) {
+    BackHandler(enabled = !tutorialVisible && currentTab != KhaznatyTab.DASHBOARD) {
         currentTab = KhaznatyTab.DASHBOARD
     }
 
@@ -216,95 +285,121 @@ private fun AuthenticatedKhaznatyApp(
                 portfolio.triggeredAlerts.count { !it.read }
             }
 
-            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                val useNavigationRail = maxWidth >= 600.dp
+            CompositionLocalProvider(LocalTutorialController provides tutorialController) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val useNavigationRail = maxWidth >= 600.dp
 
-                Scaffold(
-                    snackbarHost = { SnackbarHost(snackbarHostState) },
-                    topBar = {
-                        KhaznatyTopBar(
-                            currentTab = currentTab,
-                            lastUpdatedIso = marketRates.updatedAt,
-                            isRefreshing = isRefreshingRates,
-                            isDarkTheme = themeMode != "light",
-                            pinEnabled = securitySettings.pinEnabled,
-                            unreadAlertsCount = unreadAlerts,
-                            onRefreshRates = vm::refreshRatesNow,
-                            onToggleTheme = vm::toggleTheme,
-                            onLockNow = vm::lockNow,
-                            onOpenQuickTx = { quickTxOpen = true },
-                        )
-                    },
-                    bottomBar = {
-                        if (!useNavigationRail) {
-                            NavigationBar(
-                                modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
-                                containerColor = MaterialTheme.colorScheme.surface,
-                            ) {
-                                KhaznatyTab.entries.forEach { tab ->
-                                    NavigationBarItem(
-                                        selected = currentTab == tab,
-                                        onClick = { currentTab = tab },
-                                        icon = { NavIconWithBadge(tab, unreadAlerts) },
-                                        label = {
-                                            Text(
-                                                text = tab.shortTitleAr,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                        modifier = Modifier.testTag(tab.testTag),
-                                    )
-                                }
-                            }
-                        }
-                    },
-                ) { innerPadding ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(innerPadding),
-                    ) {
-                        if (useNavigationRail) {
-                            NavigationRail(
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.fillMaxHeight(),
-                            ) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                KhaznatyTab.entries.forEach { tab ->
-                                    NavigationRailItem(
-                                        selected = currentTab == tab,
-                                        onClick = { currentTab = tab },
-                                        icon = { NavIconWithBadge(tab, unreadAlerts) },
-                                        label = {
-                                            Text(
-                                                text = tab.shortTitleAr,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                        modifier = Modifier.testTag(tab.testTag),
-                                    )
-                                }
-                            }
-                            VerticalDivider(color = LocalKhaznatyColors.current.cardBorder)
-                        }
-
-                        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                            OfflineBanner(visible = !isOnline)
-
-                            when (currentTab) {
-                                KhaznatyTab.DASHBOARD -> DashboardScreen(
-                                    state = portfolio,
-                                    rates = marketRates,
-                                    goldMarketState = goldMarketState,
-                                    onSelectGoldSource = vm::selectGoldSource,
-                                    onNavigate = { currentTab = it },
-                                    onUpdateCashBalance = vm::updateCashBalance,
+                        Scaffold(
+                            snackbarHost = { SnackbarHost(snackbarHostState) },
+                            topBar = {
+                                KhaznatyTopBar(
+                                    currentTab = currentTab,
+                                    lastUpdatedIso = marketRates.updatedAt,
+                                    isRefreshing = isRefreshingRates,
+                                    isDarkTheme = themeMode != "light",
+                                    pinEnabled = securitySettings.pinEnabled,
+                                    unreadAlertsCount = unreadAlerts,
+                                    onRefreshRates = vm::refreshRatesNow,
+                                    onToggleTheme = vm::toggleTheme,
+                                    onLockNow = vm::lockNow,
+                                    onOpenQuickTx = { quickTxOpen = true },
+                                    onOpenTutorial = launchTutorial,
                                 )
+                            },
+                            bottomBar = {
+                                if (!useNavigationRail) {
+                                    NavigationBar(
+                                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars),
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                    ) {
+                                        KhaznatyTab.entries.forEach { tab ->
+                                            val tutorialTargetId = tab.toTutorialTargetId()
+                                            NavigationBarItem(
+                                                selected = currentTab == tab,
+                                                onClick = { currentTab = tab },
+                                                icon = { NavIconWithBadge(tab, unreadAlerts) },
+                                                label = {
+                                                    Text(
+                                                        text = tab.shortTitleAr,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .then(
+                                                        if (tutorialTargetId != null) {
+                                                            Modifier.tutorialTarget(tutorialTargetId)
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    )
+                                                    .testTag(tab.testTag),
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                        ) { innerPadding ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(innerPadding),
+                            ) {
+                                if (useNavigationRail) {
+                                    NavigationRail(
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        modifier = Modifier.fillMaxHeight(),
+                                    ) {
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        KhaznatyTab.entries.forEach { tab ->
+                                            val tutorialTargetId = tab.toTutorialTargetId()
+                                            NavigationRailItem(
+                                                selected = currentTab == tab,
+                                                onClick = { currentTab = tab },
+                                                icon = { NavIconWithBadge(tab, unreadAlerts) },
+                                                label = {
+                                                    Text(
+                                                        text = tab.shortTitleAr,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                },
+                                                modifier = Modifier
+                                                    .then(
+                                                        if (tutorialTargetId != null) {
+                                                            Modifier.tutorialTarget(tutorialTargetId)
+                                                        } else {
+                                                            Modifier
+                                                        },
+                                                    )
+                                                    .testTag(tab.testTag),
+                                            )
+                                        }
+                                    }
+                                    VerticalDivider(color = LocalKhaznatyColors.current.cardBorder)
+                                }
+
+                                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                    OfflineBanner(visible = !isOnline)
+
+                                    when (currentTab) {
+                                        KhaznatyTab.DASHBOARD -> DashboardScreen(
+                                            state = portfolio,
+                                            rates = marketRates,
+                                            goldMarketState = goldMarketState,
+                                            onSelectGoldSource = vm::selectGoldSource,
+                                            onNavigate = { currentTab = it },
+                                            onUpdateCashBalance = vm::updateCashBalance,
+                                            activeTutorialTarget = if (tutorialVisible) {
+                                                tutorialSteps.getOrNull(tutorialStepIndex)?.targetId
+                                            } else {
+                                                null
+                                            },
+                                        )
 
                                 KhaznatyTab.WALLETS -> WalletsTransferScreen(
                                     wallets = portfolio.wallets,
@@ -318,6 +413,7 @@ private fun AuthenticatedKhaznatyApp(
                                 KhaznatyTab.ASSETS -> AssetsScreen(
                                     goldHoldings = portfolio.goldHoldings,
                                     currencyHoldings = portfolio.currencyHoldings,
+                                    wallets = portfolio.wallets,
                                     rates = marketRates,
                                     goldMarketState = goldMarketState,
                                     onSelectGoldSource = vm::selectGoldSource,
@@ -326,8 +422,10 @@ private fun AuthenticatedKhaznatyApp(
                                     onUpdateLocalGoldPremium = vm::updateLocalGoldPremium,
                                     onResetGoldPremiumToAuto = vm::resetGoldPremiumToAuto,
                                     onAddGold = vm::addGoldHolding,
+                                    onSellGold = vm::sellGoldHolding,
                                     onDeleteGold = vm::deleteGoldHolding,
                                     onAddCurrency = vm::addCurrencyHolding,
+                                    onSellCurrency = vm::sellCurrencyHolding,
                                     onDeleteCurrency = vm::deleteCurrencyHolding,
                                 )
 
@@ -355,6 +453,7 @@ private fun AuthenticatedKhaznatyApp(
                                     cloudBackups = cloudBackups,
                                     isBackupBusy = isBackupBusy,
                                     userEmail = userEmail,
+                                    isGuestMode = isGuestMode,
                                     onUpdateSecurity = vm::updateSecuritySettings,
                                     onLockNow = vm::lockNow,
                                     onExportBackupJson = vm::exportBackupJson,
@@ -363,20 +462,70 @@ private fun AuthenticatedKhaznatyApp(
                                     onCreateCloudBackup = vm::createCloudBackup,
                                     onRestoreCloudBackup = vm::restoreCloudBackup,
                                     onDeleteCloudBackup = vm::deleteCloudBackup,
-                                    onSignOut = { AuthHelper.signOut(credentialManager, scope) },
-                                )
+                                    onLinkGoogleAccount = {
+                                        AuthHelper.onGoogleSignInClicked(
+                                            context = context,
+                                            credentialManager = credentialManager,
+                                            onAuthSuccess = onGoogleSignInFromGuest,
+                                            onAuthError = { msg -> vm.showMessage(msg) },
+                                            scope = scope,
+                                        )
+                                    },
+                                            onExitGuestMode = onExitGuestMode,
+                                            onSignOut = { AuthHelper.signOut(credentialManager, scope) },
+                                            onStartTutorial = launchTutorial,
+                                            updateState = updateState,
+                                            onCheckForUpdates = { vm.checkForUpdates(manual = true) },
+                                            onShowUpdateDialog = vm::showUpdateDialog,
+                                            onOpenDownloadsFolder = vm::openDownloadsFolder,
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
+
+                    QuickTransactionSheet(
+                        open = quickTxOpen,
+                        wallets = portfolio.wallets,
+                        onClose = { quickTxOpen = false },
+                        onSubmit = vm::submitQuickTransaction,
+                    )
+
+                    AppUpdateDialog(
+                        open = updateState.dialogVisible && !tutorialVisible,
+                        info = updateState.availableUpdate,
+                        downloadStarted = updateState.downloadStarted,
+                        downloadedFileName = updateState.downloadedFileName,
+                        onDownloadApk = vm::downloadAvailableUpdate,
+                        onOpenDownloads = vm::openDownloadsFolder,
+                        onOpenInBrowser = vm::openUpdateInBrowser,
+                        onDismiss = vm::dismissUpdateDialog,
+                    )
+
+                    SpotlightTutorialOverlay(
+                        visible = tutorialVisible,
+                        stepIndex = tutorialStepIndex,
+                        steps = tutorialSteps,
+                        controller = tutorialController,
+                        onStepChange = { nextIndex ->
+                            tutorialStepIndex = nextIndex.coerceIn(0, tutorialSteps.lastIndex)
+                        },
+                        onDismiss = {
+                            tutorialVisible = false
+                            onMarkTutorialCompleted()
+                        },
+                    )
                 }
             }
-
-            QuickTransactionSheet(
-                open = quickTxOpen,
-                wallets = portfolio.wallets,
-                onClose = { quickTxOpen = false },
-                onSubmit = vm::submitQuickTransaction,
-            )
         }
     }
+}
+
+private fun KhaznatyTab.toTutorialTargetId(): TutorialTargetId? = when (this) {
+    KhaznatyTab.WALLETS -> TutorialTargetId.TAB_WALLETS
+    KhaznatyTab.ASSETS -> TutorialTargetId.TAB_ASSETS
+    KhaznatyTab.ANALYTICS -> TutorialTargetId.TAB_ANALYTICS
+    KhaznatyTab.ALERTS -> TutorialTargetId.TAB_ALERTS
+    KhaznatyTab.DASHBOARD, KhaznatyTab.SECURITY -> null
 }

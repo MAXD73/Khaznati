@@ -22,12 +22,14 @@ import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CurrencyExchange
+import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,11 +49,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.ui.components.DeveloperCreditsFooter
 import com.example.ui.theme.LocalKhaznatyColors
 
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
+    onContinueAsGuest: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -233,6 +237,30 @@ fun AuthScreen(
                     }
                 }
 
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedButton(
+                    onClick = onContinueAsGuest,
+                    enabled = !isLoading,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("guest_continue_button"),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, ext.cardBorder),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PersonOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(modifier = Modifier.size(10.dp))
+                    Text(
+                        text = "الدخول بدون تسجيل حساب",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -245,11 +273,15 @@ fun AuthScreen(
                         modifier = Modifier.size(15.dp),
                     )
                     Text(
-                        text = "بياناتك محمية بقواعد وصول خاصة بحسابك فقط",
+                        text = "حفظ محلي فوري على جهازك، أو مزامنة سحابية بحساب Google",
                         style = MaterialTheme.typography.labelSmall,
                         color = ext.mutedText,
+                        textAlign = TextAlign.Center,
                     )
                 }
+
+                Spacer(modifier = Modifier.height(18.dp))
+                DeveloperCreditsFooter()
             }
         }
     }

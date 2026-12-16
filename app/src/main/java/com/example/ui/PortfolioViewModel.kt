@@ -6,19 +6,28 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.R
+import com.example.data.AppUpdateCheckResult
+import com.example.data.AppUpdateInfo
+import com.example.data.AppUpdateRepository
 import com.example.data.GoldCachePreferences
+import com.example.data.LocalGuestPortfolioRepository
 import com.example.data.LocalSecurityPreferences
 import com.example.data.MarketRatesRepository
 import com.example.data.NetworkMonitor
+import com.example.data.PortfolioDataSource
 import com.example.data.PortfolioRepository
 import com.example.data.SeedData
+import com.example.data.UpdateDownloadOutcome
 import com.example.domain.PortfolioMath
 import com.example.domain.QuickTxAccountChannel
 import com.example.model.AlertAssetKey
 import com.example.model.AlertRuleCondition
 import com.example.model.CloudBackupSummary
+import com.example.model.CurrencyHolding
 import com.example.model.ForeignCurrencyCode
+import com.example.model.GoldHolding
 import com.example.model.GoldKarat
 import com.example.model.GoldMarketSnapshot
 import com.example.model.GoldPriceSource
@@ -70,14 +79,26 @@ data class GoldMarketUiState(
     val isRefreshing: Boolean = false,
 )
 
+data class AppUpdateUiState(
+    val isChecking: Boolean = false,
+    val availableUpdate: AppUpdateInfo? = null,
+    val dialogVisible: Boolean = false,
+    val downloadStarted: Boolean = false,
+    val downloadedFileName: String? = null,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null,
+)
+
 class PortfolioViewModel(
     private val appContext: Context,
-    private val repository: PortfolioRepository,
+    private val repository: PortfolioDataSource,
     private val marketRatesRepository: MarketRatesRepository,
     private val goldCachePrefs: GoldCachePreferences,
     private val securityPrefs: LocalSecurityPreferences,
     networkMonitor: NetworkMonitor,
     @Suppress("unused") private val currentUserId: String,
+    @Suppress("unused") val isGuestMode: Boolean = false,
+    private val appUpdateRepository: AppUpdateRepository = AppUpdateRepository(),
 ) : ViewModel() {
 
     private val _marketRates = MutableStateFlow(SeedData.INITIAL_MARKET_RATES)
@@ -97,6 +118,9 @@ class PortfolioViewModel(
 
     private val _isBackupBusy = MutableStateFlow(false)
     val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
+
+    private val _updateState = MutableStateFlow(AppUpdateUiState())
+    val updateState: StateFlow<AppUpdateUiState> = _updateState.asStateFlow()
 
     private var lastLocalSource: GoldPriceSource = GoldPriceSource.ISAGHA
     private var isManualPremium: Boolean = false
@@ -185,6 +209,14 @@ class PortfolioViewModel(
         if (!isCacheFresh) {
             viewModelScope.launch {
                 refreshRatesInternal(force = true)
+            }
+        }
+
+        // Quiet startup check for new GitHub Releases (never interrupts if offline)
+        viewModelScope.launch {
+            delay(1_200L)
+            if (isOnline.value) {
+                checkForUpdates(manual = false)
             }
         }
 
@@ -460,8 +492,11 @@ class PortfolioViewModel(
     }
 
     fun deleteTransaction(txId: String) {
+        val portfolio = currentPortfolio() ?: return
+        val tx = portfolio.transactions.firstOrNull { it.id == txId } ?: return
         viewModelScope.launch {
-            repository.deleteTransaction(txId)
+            repository.deleteTransaction(tx, portfolio.wallets)
+                .onSuccess { _snackMessage.value = "تم حذف المعاملة وتعديل الرصيد المرتبط" }
                 .onFailure { _snackMessage.value = "تعذر حذف المعاملة" }
         }
     }
@@ -477,6 +512,28 @@ class PortfolioViewModel(
             repository.addGoldHolding(label, karat, quantity, avgBuyPriceEgp, purchasedAt)
                 .onSuccess { _snackMessage.value = "تم حفظ الذهب بنجاح" }
                 .onFailure { _snackMessage.value = "تعذر إضافة الذهب" }
+        }
+    }
+
+    fun sellGoldHolding(
+        holding: GoldHolding,
+        soldQuantity: Double,
+        totalProceedsEgp: Double,
+        accountChannel: QuickTxAccountChannel,
+        walletId: String?,
+    ) {
+        val wallets = currentPortfolio()?.wallets ?: emptyList()
+        viewModelScope.launch {
+            repository.sellGoldHolding(
+                holding = holding,
+                soldQuantity = soldQuantity,
+                totalProceedsEgp = totalProceedsEgp,
+                accountChannel = accountChannel,
+                walletId = walletId,
+                currentWallets = wallets,
+            )
+                .onSuccess { _snackMessage.value = "تم تسجيل بيع الذهب وإضافة العائد بنجاح" }
+                .onFailure { _snackMessage.value = "تعذر تسجيل عملية البيع" }
         }
     }
 
@@ -497,6 +554,28 @@ class PortfolioViewModel(
             repository.addCurrencyHolding(currency, amount, avgBuyRateEgp, note)
                 .onSuccess { _snackMessage.value = "تمت إضافة العملة الأجنبية" }
                 .onFailure { _snackMessage.value = "تعذر إضافة العملة" }
+        }
+    }
+
+    fun sellCurrencyHolding(
+        holding: CurrencyHolding,
+        soldAmount: Double,
+        totalProceedsEgp: Double,
+        accountChannel: QuickTxAccountChannel,
+        walletId: String?,
+    ) {
+        val wallets = currentPortfolio()?.wallets ?: emptyList()
+        viewModelScope.launch {
+            repository.sellCurrencyHolding(
+                holding = holding,
+                soldAmount = soldAmount,
+                totalProceedsEgp = totalProceedsEgp,
+                accountChannel = accountChannel,
+                walletId = walletId,
+                currentWallets = wallets,
+            )
+                .onSuccess { _snackMessage.value = "تم تسجيل بيع العملة وإضافة العائد بنجاح" }
+                .onFailure { _snackMessage.value = "تعذر تسجيل عملية البيع" }
         }
     }
 
@@ -622,24 +701,126 @@ class PortfolioViewModel(
         }
     }
 
+    fun checkForUpdates(manual: Boolean = true) {
+        if (_updateState.value.isChecking) return
+        viewModelScope.launch {
+            _updateState.value = _updateState.value.copy(
+                isChecking = true,
+                statusMessage = if (manual) "جاري التحقق من GitHub…" else _updateState.value.statusMessage,
+                errorMessage = if (manual) null else _updateState.value.errorMessage,
+            )
+            when (val res = appUpdateRepository.checkForUpdate(BuildConfig.VERSION_NAME)) {
+                is AppUpdateCheckResult.UpdateAvailable -> {
+                    _updateState.value = _updateState.value.copy(
+                        isChecking = false,
+                        availableUpdate = res.info,
+                        dialogVisible = true,
+                        statusMessage = "يتوفر إصدار جديد: v${res.info.latestVersionName}",
+                        errorMessage = null,
+                    )
+                }
+
+                is AppUpdateCheckResult.UpToDate -> {
+                    val msg = if (res.noReleasesPublishedYet) {
+                        "لا توجد إصدارات منشورة بعد على GitHub · الإصدار الحالي v${res.currentVersion}"
+                    } else {
+                        "أنت تستخدم أحدث إصدار (v${res.currentVersion})"
+                    }
+                    _updateState.value = _updateState.value.copy(
+                        isChecking = false,
+                        availableUpdate = null,
+                        dialogVisible = false,
+                        statusMessage = if (manual) msg else null,
+                        errorMessage = null,
+                    )
+                }
+
+                is AppUpdateCheckResult.Error -> {
+                    _updateState.value = _updateState.value.copy(
+                        isChecking = false,
+                        statusMessage = if (manual) null else _updateState.value.statusMessage,
+                        errorMessage = if (manual) res.message else null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun showUpdateDialog() {
+        if (_updateState.value.availableUpdate != null) {
+            _updateState.value = _updateState.value.copy(dialogVisible = true)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        _updateState.value = _updateState.value.copy(dialogVisible = false)
+    }
+
+    fun downloadAvailableUpdate() {
+        val info = _updateState.value.availableUpdate ?: return
+        when (val outcome = appUpdateRepository.startUpdateDownload(appContext, info)) {
+            is UpdateDownloadOutcome.StartedInDownloadManager -> {
+                _updateState.value = _updateState.value.copy(
+                    downloadStarted = true,
+                    downloadedFileName = outcome.fileName,
+                    statusMessage = "تم بدء تنزيل ${outcome.fileName} في مجلد التنزيلات",
+                    errorMessage = null,
+                )
+                _snackMessage.value = "بدأ التنزيل — سيظهر في الإشعارات ومجلد Downloads"
+            }
+
+            UpdateDownloadOutcome.OpenedInBrowser -> {
+                _updateState.value = _updateState.value.copy(
+                    downloadStarted = true,
+                    statusMessage = "تم فتح رابط التنزيل في المتصفح",
+                    errorMessage = null,
+                )
+            }
+
+            is UpdateDownloadOutcome.Failed -> {
+                _updateState.value = _updateState.value.copy(errorMessage = outcome.message)
+                _snackMessage.value = outcome.message
+            }
+        }
+    }
+
+    fun openDownloadsFolder() {
+        appUpdateRepository.openDownloadsFolder(appContext)
+    }
+
+    fun openUpdateInBrowser() {
+        val info = _updateState.value.availableUpdate ?: return
+        appUpdateRepository.openInBrowser(appContext, info.apkDownloadUrl ?: info.releasePageUrl)
+    }
+
     private fun currentPortfolio(): PortfolioState? =
         (uiState.value as? PortfolioUiState.Success)?.portfolio
 
     companion object {
-        fun factory(context: Context, currentUserId: String): ViewModelProvider.Factory =
+        fun factory(
+            context: Context,
+            currentUserId: String,
+            isGuestMode: Boolean = false,
+        ): ViewModelProvider.Factory =
             viewModelFactory {
                 initializer {
                     val appCtx = context.applicationContext
-                    val db = FirebaseFirestore.getInstance(appCtx.getString(R.string.firestore_database_id))
                     val cachePrefs = GoldCachePreferences(appCtx)
+                    val dataSource: PortfolioDataSource = if (isGuestMode) {
+                        LocalGuestPortfolioRepository(appCtx)
+                    } else {
+                        val db = FirebaseFirestore.getInstance(appCtx.getString(R.string.firestore_database_id))
+                        PortfolioRepository(db)
+                    }
                     PortfolioViewModel(
                         appContext = appCtx,
-                        repository = PortfolioRepository(db),
+                        repository = dataSource,
                         marketRatesRepository = MarketRatesRepository(cachePrefs),
                         goldCachePrefs = cachePrefs,
                         securityPrefs = LocalSecurityPreferences(appCtx),
                         networkMonitor = NetworkMonitor(appCtx),
                         currentUserId = currentUserId,
+                        isGuestMode = isGuestMode,
                     )
                 }
             }

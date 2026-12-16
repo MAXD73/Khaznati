@@ -42,6 +42,22 @@ object SeedData {
     )
 
     fun createInitialPortfolioState(): PortfolioState {
+        return PortfolioState(
+            version = 1,
+            theme = "dark",
+            localGoldPremiumPct = 0.0,
+            autoRefreshSeconds = 60,
+            wallets = emptyList(),
+            goldHoldings = emptyList(),
+            currencyHoldings = emptyList(),
+            transactions = emptyList(),
+            alertRules = emptyList(),
+            triggeredAlerts = emptyList(),
+            security = SecuritySettings(),
+        )
+    }
+
+    fun createDemoPortfolioState(): PortfolioState {
         val nowIso = Instant.now().toString()
         val currentYm = YearMonth.now()
         val prevYm = currentYm.minusMonths(1)
