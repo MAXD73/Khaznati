@@ -1,65 +1,47 @@
-Run chmod +x gradlew
-To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/9.3.1/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
-Daemon will be stopped at the end of the build 
-Calculating task graph as no cached configuration is available for tasks: :app:assembleRelease
-> Task :app:preBuild UP-TO-DATE
-> Task :app:generateReleaseAssets UP-TO-DATE
-> Task :app:preReleaseBuild UP-TO-DATE
-> Task :app:processReleaseGoogleServices FROM-CACHE
-> Task :app:generateReleaseBuildConfig
-> Task :app:generateReleaseResources FROM-CACHE
-> Task :app:packageReleaseResources FROM-CACHE
-> Task :app:javaPreCompileRelease FROM-CACHE
-> Task :app:processReleaseNavigationResources FROM-CACHE
-> Task :app:checkReleaseAarMetadata
-> Task :app:mapReleaseSourceSetPaths
-> Task :app:compileReleaseNavigationResources FROM-CACHE
-> Task :app:mergeReleaseJniLibFolders
-> Task :app:parseReleaseLocalResources FROM-CACHE
-> Task :app:generateReleaseRFile FROM-CACHE
-> Task :app:checkReleaseDuplicateClasses
-> Task :app:createReleaseCompatibleScreenManifests
-> Task :app:extractDeepLinksRelease FROM-CACHE
-> Task :app:mergeReleaseNativeLibs
-> Task :app:mergeReleaseResources FROM-CACHE
-> Task :app:desugarReleaseFileDependencies FROM-CACHE
-> Task :app:mergeReleaseStartupProfile
-> Task :app:processReleaseMainManifest
-
-> Task :app:stripReleaseDebugSymbols
-Unable to strip the following libraries, packaging them as they are: libandroidx.graphics.path.so, libdatastore_shared_counter.so. Run with --info option to learn more.
-
-> Task :app:extractReleaseNativeSymbolTables FROM-CACHE
-> Task :app:mergeReleaseNativeDebugMetadata NO-SOURCE
-> Task :app:mergeReleaseArtProfile
-> Task :app:mergeReleaseAssets
-> Task :app:processReleaseManifest
-> Task :app:mergeExtDexRelease FROM-CACHE
-> Task :app:compressReleaseAssets FROM-CACHE
-> Task :app:extractProguardFiles
-> Task :app:validateSigningRelease
-> Task :app:processReleaseManifestForPackage
-> Task :app:writeReleaseAppMetadata
-> Task :app:writeReleaseSigningConfigVersions
-> Task :app:extractReleaseVersionControlInfo
-> Task :app:processReleaseResources
-> Task :app:optimizeReleaseResources
-> Task :app:kspReleaseKotlin
-e: file:///home/runner/work/Khaznati/Khaznati/app/src/main/java/com/example/ui/auth/AuthHelper.kt:40:40 Unresolved reference 'default_web_client_id'.
-
-e: file:///home/runner/work/Khaznati/Khaznati/app/src/main/java/com/example/ui/auth/AuthHelper.kt:86:40 Unresolved reference 'default_web_client_id'.
-> Task :app:compileReleaseKotlin FAILED
-gradle/actions: Writing build results to /home/runner/work/_temp/.gradle-actions/build-results/__run_3-1797418544385.json
-
-
-[Incubating] Problems report is available at: file:///home/runner/work/Khaznati/Khaznati/build/reports/problems/problems-report.html
-FAILURE: Build failed with an exception.
-37 actionable tasks: 23 executed, 14 from cache
-
-* What went wrong:
-Execution failed for task ':app:compileReleaseKotlin'.
-> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.btapi.BuildToolsApiCompilationWork
-   > Kotlin compiler: UNRESOLVED_REFERENCE
-       Kotlin compiler error
-         Unresolved reference 'default_web_client_id'.
-         Location: /home/runner/work/Khaznati/Khaznati/app/src/main/java/com/example/ui/auth/AuthHelper.kt line 40
+{
+  "project_info": {
+    "project_number": "166611967781",
+    "project_id": "gen-lang-client-0798880249",
+    "storage_bucket": "gen-lang-client-0798880249.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:166611967781:android:ee032053d35f23d5e004cc",
+        "android_client_info": {
+          "package_name": "com.aistudio.khaznaty.m7k9qx"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "166611967781-hbel1nv7aghfqnv4h28lek39h364s833.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.khaznaty.m7k9qx",
+            "certificate_hash": "88e67be169d9749b5f95bface7e53d860a6db2e0"
+          }
+        },
+        {
+          "client_id": "166611967781-olhu40iks6frshk88g1vogj47b4lamdv.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCAhS_LSD7aV5lRNZNIXOCMC-CLbIpObRQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "166611967781-olhu40iks6frshk88g1vogj47b4lamdv.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
