@@ -427,14 +427,14 @@ class KhaznatyDomainTest {
               "tag_name": "v1.2",
               "name": "خزنتي v1.2",
               "body": "تحسينات في الأداء والأسعار الحية",
-              "html_url": "https://github.com/MAXD73/-ts/releases/tag/v1.2",
+              "html_url": "https://github.com/MAXD73/Khaznaty/releases/tag/v1.2",
               "published_at": "2026-12-16T08:00:00Z",
               "draft": false,
               "assets": [
                 {
                   "name": "khaznaty-v1.2.apk",
                   "size": 15728640,
-                  "browser_download_url": "https://github.com/MAXD73/-ts/releases/download/v1.2/khaznaty-v1.2.apk"
+                  "browser_download_url": "https://github.com/MAXD73/Khaznaty/releases/download/v1.2/khaznaty-v1.2.apk"
                 }
               ]
             }
@@ -444,7 +444,7 @@ class KhaznatyDomainTest {
         assertNotNull(parsed)
         parsed!!
         assertEquals("1.2", parsed.latestVersionName)
-        assertEquals("https://github.com/MAXD73/-ts/releases/download/v1.2/khaznaty-v1.2.apk", parsed.apkDownloadUrl)
+        assertEquals("https://github.com/MAXD73/Khaznaty/releases/download/v1.2/khaznaty-v1.2.apk", parsed.apkDownloadUrl)
         assertEquals("khaznaty-v1.2.apk", parsed.apkFileName)
         assertEquals(15728640L, parsed.apkSizeBytes)
 

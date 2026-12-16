@@ -1,22 +1,66 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# خزنتي — Khaznaty
 
-# Run and deploy your AI Studio app
+تطبيق أندرويد مفتوح المصدر لإدارة ومتابعة الأموال الشخصية، المحافظ الإلكترونية، الحسابات البنكية، الذهب، والعملات الأجنبية مع متابعة حية لأسعار السوق في مصر.
 
-This contains everything you need to run your app locally.
+---
 
-View your app in AI Studio: https://ai.studio/apps/9b041b4b-0278-4823-9aa6-2ed753fba856
+## المميزات الرئيسية
 
-## Run Locally
+- **ملخص شامل للثروة:** حساب إجمالي الرصيد وصافي القيمة بالجنيه المصري (EGP) وما يعادلها بالدولار الأمريكي (USD).
+- **متابعة أسعار الذهب والعملات:** تحديث حي لأسعار الذهب (عيار 24 / 21 / 18) وسعر الصرف (الدولار، اليورو، الريال السعودي) مع إعادة تقييم تلقائية للأصول.
+- **إدارة الأصول والالتزامات:** تسجيل المحافظ الإلكترونية، الحسابات البنكية، الكاش، سبائك ومشغولات الذهب بالجرام، والالتزامات والديون.
+- **طريقتان للاستخدام:**
+  - **حساب Google:** حفظ ومزامنة البيانات سحابياً عبر Firebase Firestore للوصول إليها من أي جهاز.
+  - **الدخول بدون حساب (الوضع المحلي):** تخزين آمن على الجهاز فقط عبر Jetpack DataStore دون الحاجة لتسجيل الدخول.
+- **الأمان والخصوصية:** قفل التطبيق بالبصمة (`BiometricPrompt`)، إخفاء الأرصدة بنقرة واحدة، ونسخ احتياطي/استعادة بصيغة JSON.
+- **دليل تفاعلي وتحديثات مباشرة:** جولة تعريفية تفاعلية للمستخدم الجديد، وإشعار بالتحديثات عند صدور إصدار جديد على GitHub Releases.
 
-**Prerequisites:**  [Android Studio](https://developer.android.com/studio)
+---
 
+## تحميل التطبيق (APK)
 
-1. Open Android Studio
-2. Select **Open** and choose the directory containing this project
-3. Allow Android Studio to fix any incompatibilities as it imports the project.
-4. Create a file named `.env` in the project directory and set `GEMINI_API_KEY` in that file to your Gemini API key (see `.env.example` for an example)
-5. Remove this line from the app's `build.gradle.kts` file: `signingConfig = signingConfigs.getByName("debugConfig")`
-6. Run the app on an emulator or physical device
-7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
+يمكنك تحميل أحدث إصدار جاهز للتثبيت مباشرة من صفحة الإصدارات:  
+[**تحميل أحدث إصدار — GitHub Releases**](https://github.com/MAXD73/Khaznati/releases/latest)
+
+---
+
+## التقنيات المستخدمة
+
+- **اللغة والواجهة:** Kotlin · Jetpack Compose · Material Design 3 (RTL Arabic UI)
+- **المعمارية وإدارة الحالة:** MVVM · Kotlin Coroutines & StateFlow
+- **البيانات والمصادقة:** Firebase Authentication (Credential Manager / Google Sign-In) · Cloud Firestore · Jetpack DataStore
+- **الشبكات والبيانات:** OkHttp · Retrofit · Moshi · Jsoup
+- **الأمان:** AndroidX Biometric
+
+---
+
+## التشغيل والتطوير محلياً (للمطورين)
+
+1. استنساخ المشروع:
+   ```bash
+   git clone https://github.com/MAXD73/Khaznati.git
+   ```
+2. افتح المجلد باستخدام **Android Studio**.
+3. أضف ملف `app/google-services.json` الخاص بمشروع Firebase لديك (مع تفعيل Google Sign-In وCloud Firestore).
+4. لبناء نسخة التطوير:
+   ```bash
+   ./gradlew :app:assembleDebug
+   ```
+5. لبناء نسخة الإنتاج الموقّعة (`Release`): وفّر ملف التوقيع (`my-upload-key.jks`) ومتغيرات البيئة `STORE_PASSWORD` و`KEY_PASSWORD` ثم نفّذ:
+   ```bash
+   ./gradlew :app:assembleRelease
+   ```
+
+---
+
+## المطور والتواصل
+
+- **تطوير وتصميم:** Ahmed Ebrahim
+- **فيسبوك:** [facebook.com/ahmed.deactive](https://www.facebook.com/ahmed.deactive)
+- **واتساب:** [01150601817](https://wa.me/201150601817)
+
+---
+
+## الترخيص
+
+هذا المشروع مفتوح المصدر ومتاح للاطلاع والتطوير مع حفظ حقوق الملكية للمطور (`© 2026 Ahmed Ebrahim`).

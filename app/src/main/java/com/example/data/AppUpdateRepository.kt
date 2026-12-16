@@ -185,7 +185,7 @@ class AppUpdateRepository(
     }
 
     companion object {
-        const val GITHUB_REPO = "MAXD73/-ts"
+        const val GITHUB_REPO = "MAXD73/Khaznaty"
         const val GITHUB_LATEST_RELEASE_API = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
         const val GITHUB_RELEASES_PAGE = "https://github.com/$GITHUB_REPO/releases"
 
